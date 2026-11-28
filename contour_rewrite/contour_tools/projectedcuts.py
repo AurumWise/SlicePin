@@ -168,7 +168,7 @@ def graph(mesh,item,source):
             for vertex in edge.verts:adjacent[vertex].append(edge)
         bad=[v for v,edges in adjacent.items() if len(edges)!=2]
         if bad:
-            raise geo.GeometryError('Кривая обрывается внутри модели. Продлите её концы до пустого места',
+            raise geo.GeometryError('Штрих обрывается внутри модели. Продлите его концы до пустого места',
                                     segments=[[v.co for v in e.verts] for v in bad for e in adjacent[v]])
         remaining=set(barriers);routes=[]
         while remaining:
@@ -180,7 +180,7 @@ def graph(mesh,item,source):
             routes.append(route)
         groups=geo.face_groups(result,{e.index for e in barriers})
         if len(groups)<=len(geo.face_groups(result,set())):
-            raise geo.GeometryError('Кривая не отделила часть модели. Проведите её через все места соединения')
+            raise geo.GeometryError('Штрих не отделил часть модели. Проведите его через все места соединения')
         result.normal_update();output=result;result=None
         return output,routes,groups,field
     finally:
@@ -197,3 +197,20 @@ def split(mesh,item,source,polygons=False):
     parts,_=geo.surface_split(mesh,[],prepared_graph=(bm,routes,groups),
                               patch_factory=lambda ring:field.patch(ring,exact=not polygons))
     return parts
+
+
+def plane_slab(item,source,gap):
+    from .workflow import outlines_world
+    vertices,_=projections.curtain(item,outlines_world(item),source)
+    normal=(projections.world_matrix(item.helper).to_3x3().inverted().transposed()@Vector((0,0,1))).normalized()
+    # curtain order is near-start, near-end, far-start, far-end.
+    ring=[vertices[i] for i in (0,1,3,2)]
+    coords=[p+normal*sign*gap*.5 for sign in (-1,1) for p in ring]
+    faces=[(3,2,1,0),(4,5,6,7)]+[(i,(i+1)%4,(i+1)%4+4,i+4) for i in range(4)]
+    mesh=bpy.data.meshes.new('Контур · ограниченный зазор')
+    mesh.from_pydata(coords,[],faces)
+    bm=bmesh.new()
+    try:
+        bm.from_mesh(mesh);bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces));bm.to_mesh(mesh)
+    finally:bm.free()
+    mesh.update();return mesh

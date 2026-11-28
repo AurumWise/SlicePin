@@ -35,7 +35,7 @@ class AllModes(unittest.TestCase):
         item=self.projected('PLANE','LINE');parts=workflow.build(bpy.context,self.s);self.check_parts(parts)
         exact=[set(tuple(round(x,4) for x in v.co) for v in p.data.vertices) for p in parts]
         self.s.cut_mode='POLYGONS';self.assertEqual(data.effective_cut_mode(item),'POLYGONS')
-        self.assertTrue(item.surface and item.surface.get('contour_polygon_patch'))
+        self.assertTrue(item.surface);self.assertFalse(item.surface.get('contour_polygon_patch'))
         parts=workflow.build(bpy.context,self.s);self.check_parts(parts)
         rough=[set(tuple(round(x,4) for x in v.co) for v in p.data.vertices) for p in parts]
         self.assertNotEqual(exact,rough)

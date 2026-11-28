@@ -48,6 +48,8 @@ def fit_stamp(context,item,preset):
     totals=array('i',[0])*len(mesh.polygons);mesh.polygons.foreach_get('loop_total',totals)
     digest=hashlib.sha256(coords.tobytes()+loops.tobytes()+totals.tobytes())
     controls=[]
+    from .projections import finite_plane
+    if finite_plane(item):controls=[tuple(p.co) for p in (item.points[0],item.points[-1])]
     if item.helper.type=='CURVE':
         for spline in item.helper.data.splines:
             if spline.type=='BEZIER':

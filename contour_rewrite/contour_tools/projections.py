@@ -15,6 +15,10 @@ def source_corners(source):
     return [source.matrix_world @ Vector(c) for c in source.bound_box]
 
 
+def finite_plane(item):
+    return item.kind=='PLANE' and len(getattr(item,'points',()))>=2
+
+
 def frame(item, points):
     matrix = world_matrix(item.helper)
     right = (matrix.to_3x3() @ Vector(item.view_right)).normalized()

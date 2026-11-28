@@ -72,9 +72,13 @@ def create_projected(context,settings,points,direction,right,up,camera,perspecti
         item.camera_origin=inverse@camera
         item.perspective=perspective
         for p in points:item.points.add().co=inverse@p
+        if item.kind=='PLANE':
+            vertices,_=projections.curtain(item,[points[0],points[-1]],settings.source)
+            for vertex,point in zip(helper.data.vertices,[vertices[i] for i in (0,1,3,2)]):vertex.co=inverse@point
+            helper.data.update()
         settings.active=len(settings.outlines)-1
         context.view_layer.update()
-        if item.kind=='CURVE' or item.surface_cut_mode=='POLYGONS':refresh_item(context,item)
+        refresh_item(context,item)
         add_pin(context,settings,item)
         settings.status=item.name+': проекция сквозь модель; настройте шип'
         return item
@@ -96,11 +100,12 @@ def refresh_item(context,item):
     from .data import effective_cut_mode
     # An open curve always previews its finite curtain, without intersecting
     # the source skin in the UI timer or while finishing a mouse stroke.
-    polygon=effective_cut_mode(item)=='POLYGONS' and item.kind=='PLANE'
-    if item.kind=='PLANE' and not polygon:
+    finite=projections.finite_plane(item)
+    polygon=effective_cut_mode(item)=='POLYGONS' and item.kind=='PLANE' and not finite
+    if item.kind=='PLANE' and not polygon and not finite:
         if item.surface:remove_object(item.surface);item.surface=None
         item.surface_error='';return
-    points=outlines_world(item) if item.kind=='CURVE' else []
+    points=outlines_world(item) if item.kind=='CURVE' or finite else []
     from .connectors import fingerprint
     signature=hash((tuple(tuple(p) for p in points),tuple(v for row in projections.world_matrix(item.helper) for v in row),
                     tuple(v for row in item.source.matrix_world for v in row),item.curve_tolerance_mm,polygon,
@@ -113,6 +118,10 @@ def refresh_item(context,item):
         try:vertices,faces=preview(source_mesh,item,item.source)
         finally:bpy.data.meshes.remove(source_mesh)
     else:vertices,faces=projections.curtain(item,points,item.source)
+    if finite and len(item.helper.data.vertices)==4:
+        inverse=projections.world_matrix(item.helper).inverted()
+        for vertex,point in zip(item.helper.data.vertices,[vertices[i] for i in (0,1,3,2)]):vertex.co=inverse@point
+        item.helper.data.update()
     mesh=bpy.data.meshes.new(item.name+' · поверхность')
     mesh.from_pydata(vertices,[],faces)
     if item.surface:

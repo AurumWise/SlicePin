@@ -8,7 +8,7 @@ from mathutils.geometry import interpolate_bezier
 
 from . import geometry as geo
 from .data import millimeters,effective_cut_mode
-from .projections import world_matrix
+from .projections import world_matrix,finite_plane
 
 
 def boolean_volume_valid(operation,before,tool,after):
@@ -36,6 +36,9 @@ def results(settings):
 
 def outlines_world(item):
     helper = item.helper
+    if helper and finite_plane(item):
+        matrix=world_matrix(helper)
+        return [matrix@Vector(item.points[i].co) for i in (0,len(item.points)-1)]
     if not helper or helper.type != 'CURVE' or len(helper.data.splines) != 1:
         raise geo.GeometryError(f"{item.name}: не найдена кривая; нарисуйте обводку заново")
     spline = helper.data.splines[0]
@@ -57,6 +60,32 @@ def outlines_world(item):
         from .anchors import project
         values=project(item,values,bpy.context)
     return values
+
+
+def finite_plane_parts(mesh,item,source,context,gap):
+    """Finite zero-width section, optionally subtract a finite gap slab."""
+    from .projectedcuts import split,plane_slab
+    parts=split(mesh,item,source,polygons=effective_cut_mode(item)=='POLYGONS')
+    if not parts or gap<=0 or effective_cut_mode(item)!='LINE':return parts
+    tool=None;objects=[];outputs=[]
+    try:
+        tool=plane_slab(item,source,gap)
+        cutter=bpy.data.objects.new('Контур · локальный зазор',tool)
+        context.scene.collection.objects.link(cutter);objects.append(cutter)
+        for part in parts:
+            obj=bpy.data.objects.new('Контур · временная деталь',part)
+            context.scene.collection.objects.link(obj);objects.append(obj)
+            outputs.append(boolean_result(obj,cutter,context))
+        return outputs
+    except Exception:
+        for output in outputs:
+            if not output.users:bpy.data.meshes.remove(output)
+        raise
+    finally:
+        for obj in objects:bpy.data.objects.remove(obj,do_unlink=True)
+        for part in parts:
+            if not part.users:bpy.data.meshes.remove(part)
+        if tool and not tool.users:bpy.data.meshes.remove(tool)
 
 
 def remove_object(obj):
@@ -194,7 +223,9 @@ def build(context, settings):
             normal = matrix.to_3x3().inverted().transposed() @ Vector((0, 0, 1))
             next_meshes, changed = [], False
             for mesh in meshes:
-                if effective_cut_mode(operation)=='POLYGONS':
+                if projections.finite_plane(operation):
+                    parts=finite_plane_parts(mesh,operation,source,context,millimeters(context.scene,settings.gap_mm))
+                elif effective_cut_mode(operation)=='POLYGONS':
                     from .polygoncuts import split
                     parts=split(mesh,operation,source)
                 else:parts = geo.plane_split(mesh, origin, normal, millimeters(context.scene, settings.gap_mm))

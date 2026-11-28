@@ -155,7 +155,7 @@ class CT_PT_contours(Stage,Panel):
         label='Нарисовать плоскость' if s.mode=='PLANE' else 'Нарисовать кривую' if s.mode=='CURVE' else 'Нарисовать контуры'
         row=layout.row();row.scale_y=1.2
         row.operator('contour.draw_outline',text=label,icon='GREASEPENCIL')
-        if s.mode=='CURVE':message(layout,'Штрих только через нужную часть; концы — в пустом месте.')
+        if s.mode in {'PLANE','CURVE'}:message(layout,'Штрих только через нужную часть; концы — в пустом месте.')
         if s.outlines:
             layout.separator(factor=.4)
             layout.template_list('CT_UL_outlines','',s,'outlines',s,'active',rows=3)

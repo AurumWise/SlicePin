@@ -8,7 +8,7 @@ import zipfile
 import bpy
 
 ROOT=Path(__file__).resolve().parents[1]
-archive=ROOT.parent/'SlicePin-0.8.0-alpha.zip'
+archive=ROOT.parent/'SlicePin-0.8.1-alpha.zip'
 qa_root=(ROOT/'test_results').resolve()
 with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     repo_dir=Path(temp).resolve()
@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     bpy.ops.preferences.addon_enable(module=name)
     module=importlib.import_module(name)
     assert Path(module.__file__).resolve().parent==package
-    assert module.bl_info['version']==(0,8,0) and module.bl_info['name']=='SlicePin'
+    assert module.bl_info['version']==(0,8,1) and module.bl_info['name']=='SlicePin'
     assert hasattr(bpy.context.scene,'contour_settings')
     assert hasattr(bpy.types,'CT_PT_main')
     community=importlib.import_module(name+'.community')
@@ -208,6 +208,22 @@ with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     small=min(finite_parts,key=lambda o:geometry.mesh_metrics(o.data)['volume'])
     assert min(v.co.x for v in small.data.vertices)>=-1.5001 and max(v.co.x for v in small.data.vertices)<=1.5001
     settings.cut_mode='POLYGONS'
+    curved_polygon_parts=workflow.build(bpy.context,settings)
+    assert len(curved_polygon_parts)==2 and all(geometry.mesh_metrics(o.data)['nonmanifold']==0 for o in curved_polygon_parts)
+    curved_small=min(curved_polygon_parts,key=lambda o:geometry.mesh_metrics(o.data)['volume'])
+    assert min(v.co.x for v in curved_small.data.vertices)>=-1.5001 and max(v.co.x for v in curved_small.data.vertices)<=1.5001
+    # The installed drawn plane shares the same finite endpoint constraints.
+    for existing in settings.outlines:existing.enabled=False
+    settings.mode='PLANE';settings.active=-1;settings.gap_mm=.2;settings.cut_mode='LINE'
+    preview.create_projected(bpy.context,settings,[Vector((-3,0,0)),Vector((3,0,0))],
+        Vector((0,0,-1)),Vector((1,0,0)),Vector((0,1,0)),Vector((0,0,40)))
+    plane_parts=workflow.build(bpy.context,settings)
+    assert len(plane_parts)==2 and all(geometry.mesh_metrics(o.data)['nonmanifold']==0 for o in plane_parts)
+    small=min(plane_parts,key=lambda o:geometry.mesh_metrics(o.data)['volume'])
+    assert min(v.co.x for v in small.data.vertices)>=-1.5001 and max(v.co.x for v in small.data.vertices)<=1.5001
+    assert abs(geometry.mesh_metrics(sha.data)['volume']-sum(geometry.mesh_metrics(o.data)['volume'] for o in plane_parts)-2.4)<.001
+    settings.gap_mm=0
+    settings.cut_mode='POLYGONS'
     finite_parts=workflow.build(bpy.context,settings)
     assert len(finite_parts)==2 and all(geometry.mesh_metrics(o.data)['nonmanifold']==0 for o in finite_parts)
     small=min(finite_parts,key=lambda o:geometry.mesh_metrics(o.data)['volume'])
@@ -237,6 +253,7 @@ with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     report['installed_spatial_cap_and_worker']=True
     report['installed_recursive_hidden_collection_export']=True
     report['installed_finite_curve_middle_stem_only']=True
+    report['installed_finite_plane_middle_stem_and_gap']=True
     report['installed_duplicate_face_recut']=True
     report['boolean_volume_guard']=True
     report['installed_two_pins']=True;report['pin_hold_keymaps']=True

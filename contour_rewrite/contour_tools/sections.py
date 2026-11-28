@@ -4,7 +4,7 @@ from math import sqrt
 import bpy
 from mathutils import Vector
 from . import geometry as geo
-from .projections import world_matrix, source_corners
+from .projections import world_matrix, source_corners,finite_plane
 
 
 def polygon(points):
@@ -37,7 +37,7 @@ def section(item,source,context):
     from .workflow import outlines_world
     if item.kind=='SURFACE':return polygon(outlines_world(item))
     matrix=world_matrix(item.helper)
-    if item.kind=='PLANE':
+    if item.kind=='PLANE' and not finite_plane(item):
         origin=matrix.translation
         u=(matrix.to_3x3()@Vector((1,0,0))).normalized()
         normal=(matrix.to_3x3().inverted().transposed()@Vector((0,0,1))).normalized()
@@ -54,7 +54,9 @@ def section(item,source,context):
         for a,b in zip(raw,raw[1:]):cumulative.append(cumulative[-1]+(b-a).length)
         path=[];idx=0
         for i in range(193):
-            distance=cumulative[-1]*i/192
+            # Cell centres avoid a symmetric plane's sample landing exactly
+            # on a silhouette edge, which can bias the fitted pin by one row.
+            distance=cumulative[-1]*((i+.5)/193 if finite_plane(item) else i/192)
             while idx<len(raw)-2 and cumulative[idx+1]<distance:idx+=1
             path.append(raw[idx].lerp(raw[idx+1],(distance-cumulative[idx])/max(cumulative[idx+1]-cumulative[idx],1e-12)))
         if not item.perspective:camera=None
