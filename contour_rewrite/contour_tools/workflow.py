@@ -11,6 +11,17 @@ from .data import millimeters,effective_cut_mode
 from .projections import world_matrix
 
 
+def boolean_volume_valid(operation,before,tool,after):
+    """A small tool cannot erase or create an unrelated large amount of solid."""
+    from math import isfinite
+    if not all(isfinite(v) and v>=0 for v in (before,tool,after)):return False
+    tolerance=max(1e-7,before*1e-5,tool*1e-5)
+    if operation=='DIFFERENCE':low,high=max(0.,before-tool),before
+    elif operation=='UNION':low,high=max(before,tool),before+tool
+    else:low,high=0.,min(before,tool)
+    return low-tolerance<=after<=high+tolerance
+
+
 def owner(settings):
     if not settings.owner_id:
         settings.owner_id = uuid.uuid4().hex
@@ -67,12 +78,13 @@ def boolean_result(obj, cutter, context, operation='DIFFERENCE', strict=True,pre
     modifier.operation, modifier.object = operation, cutter
     solvers = modifier.bl_rna.properties['solver'].enum_items.keys()
     normalized_metrics=prepared['normalized'] if prepared else geo.mesh_metrics(normalized)
+    tool_metrics=geo.mesh_metrics(cutter.data)
     # Coincident skin/contact vertices can belong to a valid closed mesh.
     # Welding them may turn a thin constrained cap into non-manifold edges.
     if normalized_metrics['nonmanifold']>before['nonmanifold']:
         obj.data=original
         normalized_metrics=before
-    modifier.solver = 'MANIFOLD' if normalized_metrics['nonmanifold'] == 0 and geo.mesh_metrics(cutter.data)['nonmanifold']==0 and 'MANIFOLD' in solvers else 'EXACT'
+    modifier.solver = 'MANIFOLD' if normalized_metrics['nonmanifold'] == 0 and tool_metrics['nonmanifold']==0 and 'MANIFOLD' in solvers else 'EXACT'
     if hasattr(modifier, 'use_hole_tolerant'):
         modifier.use_hole_tolerant = True
     output = None
@@ -93,9 +105,11 @@ def boolean_result(obj, cutter, context, operation='DIFFERENCE', strict=True,pre
                            (operation=='DIFFERENCE' and after['volume'] >= before['volume']*(1-1e-10)) or
                            (operation=='UNION' and after['volume'] <= before['volume']*(1+1e-10)))
             invalid_topology=after['nonmanifold'] > before['nonmanifold']
-            if not invalid_change and not invalid_topology:return output
+            invalid_volume=not boolean_volume_valid(operation,before['volume'],tool_metrics['volume'],after['volume'])
+            if not invalid_change and not invalid_topology and not invalid_volume:return output
             print('Contour Boolean retry',operation,solver,'input',before,'output',after,flush=True)
-            message=('После операции появилась незамкнутая сетка; поправьте инструмент' if invalid_topology else
+            message=('Boolean повредил объём детали; результат не применён' if invalid_volume else
+                     'После операции появилась незамкнутая сетка; поправьте инструмент' if invalid_topology else
                      'Инструмент не пересекает деталь или Boolean не дал результата')
             bpy.data.meshes.remove(output);output=None
         raise geo.GeometryError(message)

@@ -8,7 +8,7 @@ import zipfile
 import bpy
 
 ROOT=Path(__file__).resolve().parents[1]
-archive=ROOT.parent/'SlicePin-0.7.8-alpha.zip'
+archive=ROOT.parent/'SlicePin-0.7.9-alpha.zip'
 qa_root=(ROOT/'test_results').resolve()
 with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     repo_dir=Path(temp).resolve()
@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     bpy.ops.preferences.addon_enable(module=name)
     module=importlib.import_module(name)
     assert Path(module.__file__).resolve().parent==package
-    assert module.bl_info['version']==(0,7,8) and module.bl_info['name']=='SlicePin'
+    assert module.bl_info['version']==(0,7,9) and module.bl_info['name']=='SlicePin'
     assert hasattr(bpy.context.scene,'contour_settings')
     assert hasattr(bpy.types,'CT_PT_main')
     community=importlib.import_module(name+'.community')
@@ -208,6 +208,23 @@ with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     assert len(finite_parts)==2 and all(geometry.mesh_metrics(o.data)['nonmanifold']==0 for o in finite_parts)
     small=min(finite_parts,key=lambda o:geometry.mesh_metrics(o.data)['volume'])
     assert min(v.co.x for v in small.data.vertices)>=-1.5001 and max(v.co.x for v in small.data.vertices)<=1.5001
+    # Exact opposing duplicate faces on an old cut input must be cancelled
+    # on the disposable skin, retaining the original datablock unchanged.
+    bm=bmesh.new();bmesh.ops.create_cube(bm,size=20);bm.verts.index_update()
+    coords=[tuple(v.co) for v in bm.verts];faces=[tuple(v.index for v in f.verts) for f in bm.faces];bm.free()
+    n=len(coords);coords.append((-14,-12,0));faces.extend(((0,1,n),(n,1,0)))
+    data=bpy.data.meshes.new('Installed duplicate-face source');data.from_pydata(coords,[],faces);data.update()
+    duplicate_source=bpy.data.objects.new('Installed duplicate-face source',data)
+    bpy.context.scene.collection.objects.link(duplicate_source)
+    settings.source=duplicate_source;settings.mode='CURVE';settings.cut_mode='LINE';settings.connector_enabled=False
+    bpy.context.view_layer.update();before_duplicate=connectors.fingerprint(data,topology=True)
+    preview.create_projected(bpy.context,settings,[Vector((-15,0,0)),Vector((0,1,0)),Vector((15,0,0))],
+        Vector((0,0,-1)),Vector((1,0,0)),Vector((0,1,0)),Vector((0,0,40)))
+    duplicate_parts=workflow.build(bpy.context,settings)
+    assert len(duplicate_parts)==2 and all(geometry.mesh_metrics(o.data)['nonmanifold']==0 for o in duplicate_parts)
+    assert abs(sum(geometry.mesh_metrics(o.data)['volume'] for o in duplicate_parts)-8000)<.001
+    assert before_duplicate==connectors.fingerprint(data,topology=True)
+    assert not workflow.boolean_volume_valid('DIFFERENCE',32000,11,.000002)
     report={'blender':bpy.app.version_string,'archive':archive.name,'entries':names,
             'module':name,'registered':True,'native_icons_valid':True,'bytecode_excluded':True,
             'installed_plane_and_pin':True,'installed_pocket_and_insert':True,'installed_region_selection':True,
@@ -216,6 +233,8 @@ with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     report['installed_spatial_cap_and_worker']=True
     report['installed_recursive_hidden_collection_export']=True
     report['installed_finite_curve_middle_stem_only']=True
+    report['installed_duplicate_face_recut']=True
+    report['boolean_volume_guard']=True
     report['installed_two_pins']=True;report['pin_hold_keymaps']=True
     report['service_icons_loaded']=True
     report['installed_live_fill_and_repair']=True;report['localized_error_polygons']=True

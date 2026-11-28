@@ -16,6 +16,7 @@ class Curtain:
         self.origin,self.u,self.v,self.d,self.camera,self.path,self.corners,_=projections.xy_projection(item,outlines_world(item),source)
         self.lengths=[0.]
         for a,b in zip(self.path,self.path[1:]):self.lengths.append(self.lengths[-1]+(b-a).length)
+        self.knot_parameters={}
 
     def screen(self,p):
         if self.item.perspective:
@@ -29,7 +30,7 @@ class Curtain:
         for i,(a,b) in enumerate(zip(self.path,self.path[1:])):
             delta=b-a;t=max(0.,min(1.,(q-a).dot(delta)/delta.length_squared))
             candidates.append(((a+delta*t-q).length_squared,self.lengths[i]+delta.length*t))
-        s=min(candidates)[1]
+        s=self.knot_parameters.get(tuple(p),min(candidates)[1])
         for knot in self.lengths:
             if abs(s-knot)<self.lengths[-1]*1e-7:s=knot;break
         return Vector((s,(p-self.origin).dot(self.d),0))
@@ -76,16 +77,26 @@ class Curtain:
         return pa,t.cross(self.d).normalized(),((pa,t),(pb,-t))
 
 
-def clip_segment(p,q,planes,eps):
-    low,high=0.,1.
-    for origin,normal in planes:
+def clip_segment(p,q,planes,eps,with_limits=False):
+    low,high=0.,1.;low_limit=high_limit=None
+    for index,(origin,normal) in enumerate(planes):
         a=(p-origin).dot(normal);b=(q-origin).dot(normal)
         tolerance=eps*normal.length
-        if a<-tolerance and b<-tolerance:return None
-        if a<0<=b:low=max(low,-a/(b-a))
-        elif b<0<=a:high=min(high,-a/(b-a))
+        # A near-boundary endpoint belongs to the clipping plane. Keeping the
+        # entire outside segment when its other endpoint is near zero creates
+        # crossing constraints in the adjacent curtain panel.
+        if abs(a)<=tolerance:a=0.
+        if abs(b)<=tolerance:b=0.
+        if a<0 and b<0:return None
+        if a<0<=b:
+            t=-a/(b-a)
+            if t>=low:low=t;low_limit=index
+        elif b<0<=a:
+            t=-a/(b-a)
+            if t<=high:high=t;high_limit=index
     if high-low<1e-10:return None
-    return p.lerp(q,low),p.lerp(q,high)
+    values=p.lerp(q,low),p.lerp(q,high)
+    return (*values,low_limit,high_limit) if with_limits else values
 
 
 def graph(mesh,item,source):
@@ -98,7 +109,7 @@ def graph(mesh,item,source):
         n=len(near);panels=[tri for i in range(n-1) for tri in ((i,i+1,n+i+1),(i,n+i+1,n+i))]
         curtain_tree=BVHTree.FromPolygons(near+far,panels,all_triangles=True,epsilon=eps*4)
         candidates=sorted({(panel//2,face) for panel,face in curtain_tree.overlap(skin.tree)})
-        used=set();planes={}
+        used=set();planes={};knot_nodes={}
         for segment,face in candidates:
             if segment not in planes:planes[segment]=field.planes(segment)
             origin,normal,limits=planes[segment]
@@ -111,9 +122,20 @@ def graph(mesh,item,source):
                 if da*db<0 and abs(da)>eps and abs(db)>eps:hits.append(a.lerp(ps[j],da/(da-db)))
             if len(hits)<2:continue
             p,q=max(((a,b) for a in hits for b in hits),key=lambda pair:(pair[1]-pair[0]).length_squared)
-            clipped=clip_segment(p,q,limits,eps)
+            clipped=clip_segment(p,q,limits,eps,with_limits=True)
             if clipped is None or (clipped[1]-clipped[0]).length<eps:continue
-            a,b=(skin.face_node(p,face) for p in clipped)
+            nodes=[]
+            for point,limit in zip(clipped[:2],clipped[2:]):
+                # Adjacent panels meet on one camera ray. At grazing angles,
+                # separately rounded intersections on the same skin triangle
+                # can differ enough to create a false crossing in CDT.
+                key=(face,segment+limit) if limit is not None else None
+                if key is not None:
+                    if key not in knot_nodes:knot_nodes[key]=skin.face_node(point,face)
+                    node=knot_nodes[key];nodes.append(node)
+                    field.knot_parameters[tuple(skin.coords[node])]=field.lengths[segment+limit]
+                else:nodes.append(skin.face_node(point,face))
+            a,b=nodes
             if a==b:continue
             skin.constraints[face].add(tuple(sorted((a,b))));used.update((a,b))
         if not used:
@@ -122,7 +144,11 @@ def graph(mesh,item,source):
         result=bmesh.new();needed=sorted({v for tri in triangles for v in tri})
         refs={i:result.verts.new(skin.coords[i]) for i in needed}
         for tri,(material,smooth) in zip(triangles,styles):
-            f=result.faces.new([refs[i] for i in tri]);f.material_index=material;f.smooth=smooth
+            try:f=result.faces.new([refs[i] for i in tri])
+            except ValueError as error:
+                raise geo.GeometryError('Не удалось перестроить участок сетки на разрезе',
+                                        polygons=[[skin.coords[i] for i in tri]]) from error
+            f.material_index=material;f.smooth=smooth
         result.verts.index_update();result.edges.index_update();result.faces.index_update()
         result.verts.ensure_lookup_table();result.edges.ensure_lookup_table();result.faces.ensure_lookup_table()
         barriers=set()

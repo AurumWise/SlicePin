@@ -288,16 +288,24 @@ def socket_mesh(pin,scene,depsgraph):
 
 
 def inside(tree,point,epsilon):
-    direction=Vector((.719,.431,.545)).normalized()
-    hits=0;origin=point.copy()
-    for _ in range(128):
-        hit,_,_,distance=tree.ray_cast(origin,direction)
-        if hit is None:break
-        # A rounded exit coordinate can re-hit the same triangle at distance 0.
-        # Do not turn one crossing into two and misclassify a valid pin probe.
-        if distance>epsilon*.5:hits+=1
-        origin=hit+direction*epsilon*8
-    return hits%2==1
+    def crossings(direction):
+        direction=Vector(direction).normalized();hits=0;origin=point.copy()
+        for _ in range(128):
+            hit,_,_,distance=tree.ray_cast(origin,direction)
+            if hit is None:break
+            # Rounded, grazing exits can re-hit a neighbouring triangle.
+            if distance>epsilon*.5:hits+=1
+            origin=hit+direction*epsilon*8
+        return hits
+    first=crossings((.719,.431,.545))
+    if first%2:return True
+    if first==0:return False
+    # A ray grazing the shell can count an exit twice. Resolve a conflicting
+    # nonzero even count with two independent directions instead of rejecting
+    # a valid contact surface. Ordinary inside/missed rays keep the fast path.
+    second=crossings((-.357,.821,.445))
+    if not second%2:return False
+    return bool(crossings((.267,-.534,.802))%2)
 
 
 def adjoining_bodies(pin,bodies,scene):

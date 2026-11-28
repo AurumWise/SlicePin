@@ -16,7 +16,8 @@ from . import geometry as geo
 
 class EmbeddedSkin:
     def __init__(self,bm,scale):
-        bmesh.ops.triangulate(bm,faces=list(bm.faces))
+        from .meshprep import triangulate_skin
+        self.preparation=triangulate_skin(bm)
         bm.verts.ensure_lookup_table();bm.verts.index_update()
         self.coords=[v.co.copy() for v in bm.verts]
         self.triangles=[tuple(v.index for v in f.verts) for f in bm.faces]
@@ -175,9 +176,14 @@ def surface_graph(mesh,loops,require_split,smoothing,modes):
         if polygon_indices:
             bm,old_routes,_=geo._polygon_graph(mesh,[loops[i] for i in polygon_indices],False,
                                                [smoothing[i] for i in polygon_indices] if smoothing else None)
+            bm.verts.ensure_lookup_table()
+            old_refs=[[bm.verts[i] for i in route] for route in old_routes]
         else:
-            bm=bmesh.new();bm.from_mesh(mesh);old_routes=[]
+            bm=bmesh.new();bm.from_mesh(mesh);old_routes=[];old_refs=[]
         scale=geo.extent(mesh);skin=EmbeddedSkin(bm,scale)
+        if any(not v.is_valid for route in old_refs for v in route):
+            raise geo.GeometryError('Граница проходит по повторяющемуся участку оболочки; уточните контур')
+        old_routes=[[v.index for v in route] for route in old_refs]
         routes=dict(zip(polygon_indices,old_routes));used={n for r in old_routes for n in r}
         locked_edges={tuple(sorted((a,b))) for r in old_routes for a,b in zip(r,r[1:]+r[:1])}
         for i,points in enumerate(loops):

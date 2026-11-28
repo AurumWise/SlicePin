@@ -405,6 +405,10 @@ def surface_split(mesh, loops,patch_items=None,prepared_graph=None,patch_factory
                 loose = [v for v in part.verts if not v.link_faces]
                 if loose:
                     bmesh.ops.delete(part, geom=loose, context='VERTS')
+                # Previously cut inputs can contain small inconsistent patches
+                # of face winding. A Boolean may otherwise keep the complement
+                # of a large body even though the new seam is closed.
+                bmesh.ops.recalc_face_normals(part,faces=list(part.faces))
                 part.normal_update()
                 source_defects=sum(not e.is_manifold for e in bm.edges)
                 if sum(not e.is_manifold for e in part.edges)>source_defects:
