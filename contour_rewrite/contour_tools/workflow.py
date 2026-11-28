@@ -1,0 +1,334 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Transactional adapter: work in a temporary collection, publish on success."""
+import uuid
+
+import bpy
+from mathutils import Vector
+from mathutils.geometry import interpolate_bezier
+
+from . import geometry as geo
+from .data import millimeters,effective_cut_mode
+from .projections import world_matrix
+
+
+def owner(settings):
+    if not settings.owner_id:
+        settings.owner_id = uuid.uuid4().hex
+    return settings.owner_id
+
+
+def results(settings):
+    key = settings.owner_id
+    return [obj for obj in bpy.data.objects if key and obj.get('contour_owner') == key
+            and obj.get('contour_role') == 'RESULT']
+
+
+def outlines_world(item):
+    helper = item.helper
+    if not helper or helper.type != 'CURVE' or len(helper.data.splines) != 1:
+        raise geo.GeometryError(f"{item.name}: не найдена кривая; нарисуйте обводку заново")
+    spline = helper.data.splines[0]
+    closed = item.kind != 'CURVE'
+    spline.use_cyclic_u = closed
+    if spline.type == 'BEZIER':
+        values = []
+        points = spline.bezier_points
+        for i in range(len(points) if closed else len(points)-1):
+            a=points[i]
+            b = points[(i+1) % len(points)]
+            values.extend(interpolate_bezier(a.co, a.handle_right, b.handle_left, b.co, 9)[:-1])
+        if not closed and points:values.append(points[-1].co.copy())
+    else:
+        values = [Vector(point.co[:3]) for point in spline.points]
+    matrix = world_matrix(helper)
+    values=[matrix @ point for point in values]
+    if item.kind in {'SURFACE','GROOVE'} and item.source:
+        from .anchors import project
+        values=project(item,values,bpy.context)
+    return values
+
+
+def remove_object(obj):
+    data = obj.data
+    bpy.data.objects.remove(obj, do_unlink=True)
+    if data and data.users == 0:
+        if isinstance(data, bpy.types.Mesh):
+            bpy.data.meshes.remove(data)
+        elif isinstance(data, bpy.types.Curve):
+            bpy.data.curves.remove(data)
+
+
+def boolean_result(obj, cutter, context, operation='DIFFERENCE', strict=True,prepared=None):
+    before = prepared['before'] if prepared else geo.mesh_metrics(obj.data)
+    original=obj.data
+    normalized=prepared['mesh'] if prepared else geo.boolean_ready(original)
+    obj.data=normalized
+    modifier = obj.modifiers.new("Контур · геометрия", 'BOOLEAN')
+    modifier.operation, modifier.object = operation, cutter
+    solvers = modifier.bl_rna.properties['solver'].enum_items.keys()
+    normalized_metrics=prepared['normalized'] if prepared else geo.mesh_metrics(normalized)
+    # Coincident skin/contact vertices can belong to a valid closed mesh.
+    # Welding them may turn a thin constrained cap into non-manifold edges.
+    if normalized_metrics['nonmanifold']>before['nonmanifold']:
+        obj.data=original
+        normalized_metrics=before
+    modifier.solver = 'MANIFOLD' if normalized_metrics['nonmanifold'] == 0 and geo.mesh_metrics(cutter.data)['nonmanifold']==0 and 'MANIFOLD' in solvers else 'EXACT'
+    if hasattr(modifier, 'use_hole_tolerant'):
+        modifier.use_hole_tolerant = True
+    output = None
+    try:
+        attempts=[modifier.solver]+(['EXACT'] if modifier.solver!='EXACT' else [])
+        message='Не удалось построить геометрию'
+        for solver in attempts:
+            modifier.solver=solver
+            context.view_layer.update()
+            output = bpy.data.meshes.new_from_object(obj.evaluated_get(context.evaluated_depsgraph_get()),
+                                                    preserve_all_data_layers=True,
+                                                    depsgraph=context.evaluated_depsgraph_get())
+            after = geo.mesh_metrics(output)
+            if after['nonmanifold']>before['nonmanifold']:
+                geo.clean_boolean_seams(output,original,cutter.data)
+                after=geo.mesh_metrics(output)
+            invalid_change = strict and (not after['faces'] or
+                           (operation=='DIFFERENCE' and after['volume'] >= before['volume']*(1-1e-10)) or
+                           (operation=='UNION' and after['volume'] <= before['volume']*(1+1e-10)))
+            invalid_topology=after['nonmanifold'] > before['nonmanifold']
+            if not invalid_change and not invalid_topology:return output
+            print('Contour Boolean retry',operation,solver,'input',before,'output',after,flush=True)
+            message=('После операции появилась незамкнутая сетка; поправьте инструмент' if invalid_topology else
+                     'Инструмент не пересекает деталь или Boolean не дал результата')
+            bpy.data.meshes.remove(output);output=None
+        raise geo.GeometryError(message)
+    except Exception:
+        if output:
+            bpy.data.meshes.remove(output)
+        raise
+    finally:
+        obj.modifiers.remove(modifier)
+        obj.data=original
+        if not prepared and normalized.users==0:bpy.data.meshes.remove(normalized)
+
+
+def boolean_difference(obj,cutter,context):
+    return boolean_result(obj,cutter,context)
+
+
+def build(context, settings):
+    source = settings.source
+    from .data import source_poll
+    if not source or not source_poll(None,source):
+        raise geo.GeometryError("Выберите модель или готовую Mesh-деталь")
+    operations = [item for item in settings.outlines if item.enabled]
+    if not operations:
+        raise geo.GeometryError("Добавьте хотя бы одну обводку или плоскость")
+    if any(item.surface_error for item in operations):
+        raise geo.GeometryError('Есть контуры, требующие правки: отредактируйте их или отключите в списке')
+    if any(item.source != source for item in operations):
+        raise geo.GeometryError("В списке есть обводки другой модели; отключите их")
+    token = owner(settings)
+    helper_objects=[obj for item in operations for obj in
+                    [item.helper,item.surface,item.pocket_marker]+[p.preview for p in item.pins] if obj]
+    original_visibility = {obj: obj.hide_get() for obj in [source]+results(settings)+helper_objects}
+    original_selected = list(context.selected_objects)
+    original_active = context.view_layer.objects.active
+    collection = bpy.data.collections.new("Контур · расчёт")
+    collection['contour_owner'], collection['contour_role'] = token, 'TEMP'
+    context.scene.collection.children.link(collection)
+    tracked, objects = [], []
+
+    def adopt(mesh):
+        tracked.append(mesh)
+        return mesh
+
+    def link(mesh):
+        obj = bpy.data.objects.new("Контур · расчёт", mesh)
+        collection.objects.link(obj)
+        objects.append(obj)
+        return obj
+
+    try:
+        source.hide_set(False)
+        context.view_layer.update()
+        from . import connectors,projections
+        for item in operations:
+            if item.kind!='GROOVE' and not item.pins and not item.pins_initialized:
+                connectors.add_pin(context,settings,item)
+        reference = adopt(geo.snapshot(source, context.evaluated_depsgraph_get()))
+        meshes = [reference]
+        surface = [item for item in operations if item.kind == 'SURFACE']
+        routes = []
+        if surface:
+            try:
+                meshes, routes = geo.surface_split(reference, [outlines_world(item) for item in surface],surface)
+            except geo.GeometryError as error:
+                index=getattr(error,'outline_index',None)
+                if index is None:
+                    spots=[p for edge in error.segments for p in edge]+[p for face in error.polygons for p in face]
+                    index=min(range(len(surface)),key=lambda i:sum(min((p-q).length_squared for q in outlines_world(surface[i])) for p in spots)) if spots else 0
+                item=surface[min(index,len(surface)-1)];item.surface_error=str(error)
+                from .feedback import mark
+                mark(context,item,error,reference)
+                raise
+            for mesh in meshes:
+                adopt(mesh)
+        for operation in (item for item in operations if item.kind == 'PLANE'):
+            helper = operation.helper
+            if not helper:
+                raise geo.GeometryError(f"{operation.name}: плоскость удалена")
+            matrix=world_matrix(helper)
+            origin = matrix.translation.copy()
+            normal = matrix.to_3x3().inverted().transposed() @ Vector((0, 0, 1))
+            next_meshes, changed = [], False
+            for mesh in meshes:
+                if effective_cut_mode(operation)=='POLYGONS':
+                    from .polygoncuts import split
+                    parts=split(mesh,operation,source)
+                else:parts = geo.plane_split(mesh, origin, normal, millimeters(context.scene, settings.gap_mm))
+                if parts:
+                    next_meshes.extend(adopt(part) for part in parts)
+                    changed = True
+                else:
+                    next_meshes.append(mesh)
+            if not changed:
+                raise geo.GeometryError(f"{operation.name}: плоскость не пересекает детали")
+            meshes = next_meshes
+        for operation in (item for item in operations if item.kind=='CURVE'):
+            if effective_cut_mode(operation)=='POLYGONS':
+                from .polygoncuts import split
+                next_meshes=[];changed=False
+                for mesh in meshes:
+                    parts=split(mesh,operation,source)
+                    if parts:next_meshes.extend(adopt(part) for part in parts);changed=True
+                    else:next_meshes.append(mesh)
+                if not changed:raise geo.GeometryError(operation.name+': штрих не разделил модель')
+                meshes=next_meshes;continue
+            volume=adopt(projections.partition_volume(operation,outlines_world(operation),source))
+            cutter=link(volume)
+            next_meshes=[];changed=False
+            for mesh in meshes:
+                obj=link(mesh)
+                normalized=adopt(geo.boolean_ready(mesh))
+                prepared={'mesh':normalized,'before':geo.mesh_metrics(mesh),'normalized':geo.mesh_metrics(normalized)}
+                a=adopt(boolean_result(obj,cutter,context,'INTERSECT',strict=False,prepared=prepared))
+                b=adopt(boolean_result(obj,cutter,context,'DIFFERENCE',strict=False,prepared=prepared))
+                if a.polygons and b.polygons:
+                    next_meshes.extend((a,b));changed=True
+                else:next_meshes.append(mesh)
+                bpy.data.objects.remove(obj,do_unlink=True);objects.remove(obj)
+            bpy.data.objects.remove(cutter,do_unlink=True);objects.remove(cutter)
+            if not changed:raise geo.GeometryError(operation.name+': штрих не разделил модель')
+            meshes=next_meshes
+        bodies = [link(mesh) for mesh in meshes]
+        inserts = []
+        for operation in (item for item in operations if item.kind == 'GROOVE'):
+            from . import pockets
+            insert, volume = pockets.volumes(reference, outlines_world(operation),
+                                            millimeters(context.scene, operation.depth_mm),
+                                            millimeters(context.scene, operation.clearance_mm),
+                                            millimeters(context.scene, operation.bottom_gap_mm),
+                                            millimeters(context.scene, operation.floor_mm),
+                                            seed=world_matrix(source)@Vector(operation.pocket_seed) if operation.pocket_seed_set else None,
+                                            cut_mode=effective_cut_mode(operation))
+            adopt(insert); adopt(volume)
+            cutter = link(volume)
+            cutter.display_type = 'WIRE'
+            cutter.hide_render = True
+            changed = False
+            for body in bodies:
+                # Only process parts containing points along the requested path.
+                tree = geo.mesh_bvh(body.data)
+                near = [tree.find_nearest(p)[3] for p in outlines_world(operation)]
+                if not any(distance is not None and distance < geo.extent(reference)*1e-4 for distance in near):
+                    continue
+                new_mesh = adopt(boolean_difference(body, cutter, context))
+                body.data = new_mesh
+                changed = True
+            if not changed:
+                raise geo.GeometryError(f"{operation.name}: паз не найден на текущих деталях")
+            inserted=link(insert)
+            inserted['contour_is_insert']=True
+            inserts.append(inserted)
+            bpy.data.objects.remove(cutter, do_unlink=True)
+            objects.remove(cutter)
+        # Pins are evaluated from their editable preview meshes, so G/R/S and
+        # Edit Mode changes are part of the actual union and socket subtraction.
+        for operation in (item for item in operations if item.kind!='GROOVE'):
+            for pin in operation.pins:
+                if not pin.enabled:continue
+                if not pin.preview:raise geo.GeometryError(operation.name+': удалён предпросмотр шипа')
+                pin.preview.hide_set(False)
+                connectors.fit_pin(context,operation,pin)
+                connectors.attach_pin_centers(context,operation)
+                context.view_layer.update()
+                if not (operation.surface and (operation.surface.get('contour_contact_patch') or operation.surface.get('contour_polygon_patch')) and pin.attach_to_surface):
+                    connectors.align_initial_pin(pin,bodies)
+                context.view_layer.update()
+                owner_body,socket_body=connectors.adjoining_bodies(pin,bodies,context.scene)
+                pin_volume=adopt(geo.snapshot(pin.preview,context.evaluated_depsgraph_get()))
+                socket_volume=adopt(connectors.socket_mesh(pin,context.scene,context.evaluated_depsgraph_get()))
+                tool=link(pin_volume)
+                owner_body.data=adopt(boolean_result(owner_body,tool,context,'UNION'))
+                tool.data=socket_volume
+                socket_body.data=adopt(boolean_result(socket_body,tool,context,'DIFFERENCE'))
+                bpy.data.objects.remove(tool,do_unlink=True);objects.remove(tool)
+        bodies.extend(inserts)
+        # Work is complete: the previous successful result is replaced only now.
+        previous_collections = [c for c in bpy.data.collections if c != collection
+                                and c.get('contour_owner') == token and c.get('contour_role') == 'RESULT']
+        for index, obj in enumerate(bodies, 1):
+            obj.name = f"{source.name}_{'insert' if obj.get('contour_is_insert') else 'part'}_{index:02d}"
+            obj['contour_owned'], obj['contour_owner'], obj['contour_role'] = True, token, 'RESULT'
+        for item, route in zip(surface, routes):
+            # Display the actual mesh-edge boundary used, rather than the sketch.
+            helper = item.helper
+            if helper:
+                helper['contour_routed_points'] = [value for p in route for value in p]
+        source.hide_set(True)
+        for item in operations:
+            if item.helper:
+                item.helper.hide_set(True)
+            if item.surface:item.surface.hide_set(True)
+            if item.pocket_marker:item.pocket_marker.hide_set(True)
+            for pin in item.pins:
+                if pin.preview:pin.preview.hide_set(True)
+        for obj in context.selected_objects:
+            obj.select_set(False)
+        for obj in bodies:
+            obj.select_set(True)
+        context.view_layer.objects.active = bodies[0]
+        # The commit starts after all geometry and new-object configuration.
+        # Exclude the still-temporary collection from the previous result list.
+        from .plans import protected_inputs
+        inputs=protected_inputs(settings)
+        for old in previous_collections:
+            for obj in list(old.objects):
+                if obj.get('contour_owner') == token and obj.get('contour_role') == 'RESULT':
+                    if obj in inputs:
+                        obj['contour_role']='SOURCE';obj.hide_set(True)
+                    else:remove_object(obj)
+            if not old.objects and not old.children:
+                bpy.data.collections.remove(old)
+            elif all(o.get('contour_role')=='SOURCE' for o in old.objects) and not old.children:
+                old.name,old['contour_role']='SlicePin · исходники','SOURCES'
+        collection.name, collection['contour_role'] = "Контур · результат", 'RESULT'
+        for index, obj in enumerate(bodies, 1):
+            obj.name = f"{source.name}_{'insert' if obj.get('contour_is_insert') else 'part'}_{index:02d}"
+        settings.status = f"Создано деталей: {len(bodies)} · исходник сохранён"
+        return bodies
+    except Exception:
+        for obj in list(collection.objects):
+            bpy.data.objects.remove(obj, do_unlink=True)
+        bpy.data.collections.remove(collection)
+        for obj, hidden in original_visibility.items():
+            if obj and obj.name in bpy.data.objects:
+                obj.hide_set(hidden)
+        for obj in original_selected:
+            if obj and obj.name in bpy.data.objects:
+                obj.select_set(True)
+        if original_active and original_active.name in bpy.data.objects:
+            context.view_layer.objects.active = original_active
+        raise
+    finally:
+        for mesh in tracked:
+            if mesh.users == 0 and mesh.name in bpy.data.meshes:
+                bpy.data.meshes.remove(mesh)

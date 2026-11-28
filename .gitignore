@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.blend
+*.blend[0-9]*
+*.log
+*.zip
+.DS_Store
+Thumbs.db
+contour_rewrite/test_results/*
+!contour_rewrite/test_results/.gitkeep

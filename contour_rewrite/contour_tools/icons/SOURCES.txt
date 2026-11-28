@@ -1,0 +1,7 @@
+Service icons downloaded from the official public websites on 2026-11-27.
+Converted from ICO to PNG for Blender's preview API; appearance unchanged.
+
+YouTube: https://www.youtube.com/favicon.ico
+Boosty: https://boosty.to/favicon.ico
+
+The marks identify the services opened by the adjacent buttons.

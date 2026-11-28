@@ -1,0 +1,16 @@
+schema_version = "1.0.0"
+id = "contour_tools"
+version = "0.7.7"
+name = "SlicePin"
+tagline = "Draw projected cuts, fitted pins, pockets and separate inserts"
+maintainer = "AurumWise"
+type = "add-on"
+tags = ["Mesh", "Object"]
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+[permissions]
+files = "Export parts and store temporary geometry for seam checks"
+
+[build]
+paths_exclude = ["__pycache__/", "*.pyc"]
+
