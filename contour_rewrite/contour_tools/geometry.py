@@ -383,6 +383,7 @@ def surface_split(mesh, loops,patch_items=None,prepared_graph=None,patch_factory
                 patches.append(patch or (patch_factory(ring) if patch_factory else caps.for_graph(mesh,bm,route,groups)))
             except GeometryError as error:
                 error.outline_index=i;raise
+        source_defects=sum(not e.is_manifold for e in bm.edges)
         for group in sorted(groups, key=len, reverse=True):
             part = bm.copy()
             try:
@@ -410,7 +411,6 @@ def surface_split(mesh, loops,patch_items=None,prepared_graph=None,patch_factory
                 # of a large body even though the new seam is closed.
                 bmesh.ops.recalc_face_normals(part,faces=list(part.faces))
                 part.normal_update()
-                source_defects=sum(not e.is_manifold for e in bm.edges)
                 if sum(not e.is_manifold for e in part.edges)>source_defects:
                     broken=[e for e in part.edges if not e.is_manifold]
                     raise GeometryError('Поверхность реза не замкнула деталь; измените обводку или сбросьте деформацию',

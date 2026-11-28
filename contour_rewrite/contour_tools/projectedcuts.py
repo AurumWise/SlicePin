@@ -189,13 +189,18 @@ def graph(mesh,item,source):
 
 
 def split(mesh,item,source,polygons=False):
-    bm,routes,groups,field=graph(mesh,item,source)
+    from .planecuts import graph as plane_graph,keep_uncut_islands
+    bm,routes,groups,field=(plane_graph(mesh,item,source) if item.kind=='PLANE' else graph(mesh,item,source))
     if not routes:return []
     if polygons:
         loops=[[bm.verts[i].co.copy() for i in route] for route in routes];bm.free()
         bm,routes,groups=geo.surface_graph(mesh,loops,smoothing=[0]*len(loops),modes=['POLYGONS']*len(loops))
-    parts,_=geo.surface_split(mesh,[],prepared_graph=(bm,routes,groups),
-                              patch_factory=lambda ring:field.patch(ring,exact=not polygons))
+    groups=keep_uncut_islands(bm,routes,groups)
+    if item.kind=='PLANE' and polygons:
+        from .polygoncuts import Field
+        patch_factory=Field(item,source).patch
+    else:patch_factory=lambda ring:field.patch(ring,exact=not polygons)
+    parts,_=geo.surface_split(mesh,[],prepared_graph=(bm,routes,groups),patch_factory=patch_factory)
     return parts
 
 

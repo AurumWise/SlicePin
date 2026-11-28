@@ -22,6 +22,30 @@ def boolean_volume_valid(operation,before,tool,after):
     return low-tolerance<=after<=high+tolerance
 
 
+def local_boolean_valid(original,tool,result,operation,before,after,tool_volume):
+    """Confirm a Boolean on a defective scan at points inside the actual tool."""
+    if operation not in {'UNION','DIFFERENCE'} or not after['faces']:return False
+    tolerance=max(1e-10,before['volume']*1e-8,tool_volume*1e-5)
+    if abs(after['volume']-before['volume'])>tool_volume+tolerance:return False
+    if abs(after['volume']-before['volume'])<=max(1e-12,before['volume']*1e-10):return False
+    from .connectors import inside
+    from mathutils import Vector
+    epsilon=max(geo.extent(tool)*1e-6,1e-10)
+    if operation=='DIFFERENCE':
+        return after['volume']<before['volume']*(1-1e-10)
+    center=sum((v.co for v in tool.vertices),Vector())/len(tool.vertices)
+    probes=[v.co.lerp(center,.15) for v in tool.vertices]
+    # Work with bounded samples, independent of source mesh size.
+    if len(probes)>96:probes=probes[::max(1,len(probes)//96)][:96]
+    old_tree=geo.mesh_bvh(original);new_tree=geo.mesh_bvh(result)
+    changes=0
+    for p in probes:
+        was=inside(old_tree,p,epsilon);now=inside(new_tree,p,epsilon)
+        if not now:return False
+        changes+=not was
+    return bool(changes)
+
+
 def owner(settings):
     if not settings.owner_id:
         settings.owner_id = uuid.uuid4().hex
@@ -114,11 +138,16 @@ def boolean_result(obj, cutter, context, operation='DIFFERENCE', strict=True,pre
         obj.data=original
         normalized_metrics=before
     modifier.solver = 'MANIFOLD' if normalized_metrics['nonmanifold'] == 0 and tool_metrics['nonmanifold']==0 and 'MANIFOLD' in solvers else 'EXACT'
+    floating=next((s for s in ('FLOAT','FAST') if s in solvers),None)
+    if floating and normalized_metrics['nonmanifold']>max(128,normalized_metrics['faces']*.001):
+        modifier.solver=floating
     if hasattr(modifier, 'use_hole_tolerant'):
         modifier.use_hole_tolerant = True
     output = None
     try:
         attempts=[modifier.solver]+(['EXACT'] if modifier.solver!='EXACT' else [])
+        if before['nonmanifold']:
+            attempts.extend(s for s in ('FLOAT','FAST') if s in solvers and s not in attempts)
         message='Не удалось построить геометрию'
         for solver in attempts:
             modifier.solver=solver
@@ -135,6 +164,9 @@ def boolean_result(obj, cutter, context, operation='DIFFERENCE', strict=True,pre
                            (operation=='UNION' and after['volume'] <= before['volume']*(1+1e-10)))
             invalid_topology=after['nonmanifold'] > before['nonmanifold']
             invalid_volume=not boolean_volume_valid(operation,before['volume'],tool_metrics['volume'],after['volume'])
+            if (strict and before['nonmanifold'] and operation=='UNION'
+                and not invalid_change and not invalid_topology and not invalid_volume):
+                invalid_change=not local_boolean_valid(obj.data,cutter.data,output,operation,before,after,tool_metrics['volume'])
             if not invalid_change and not invalid_topology and not invalid_volume:return output
             print('Contour Boolean retry',operation,solver,'input',before,'output',after,flush=True)
             message=('Boolean повредил объём детали; результат не применён' if invalid_volume else

@@ -2,8 +2,8 @@
 """Product identity shared by the header, About box and Blender registration."""
 NAME='SlicePin'
 AUTHOR='AurumWise'
-VERSION=(0,8,1)
-VERSION_LABEL='0.8.1 alpha'
+VERSION=(0,8,2)
+VERSION_LABEL='0.8.2 alpha'
 DESCRIPTION=('Модель готова. Осталось разрезать её для печати, а потом собрать всё обратно. '
              'Ну, почти готова. SlicePin помогает нарисовать рез, сделать паз со вставкой '
              'и добавить шипы с нужными зазорами.')
