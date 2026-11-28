@@ -4,7 +4,7 @@
 
 **Версия:** 0.8.0 alpha · **Автор:** AurumWise
 
-[Релизы](https://github.com/AurumWise/slicepin/releases) · [Сообщить об ошибке](https://github.com/AurumWise/slicepin/issues)
+[Релизы](https://github.com/AurumWise/slicepin/releases) · [Сообщить об ошибке](https://vk.ru/aurumwise)
 
 ## Возможности
 
@@ -45,7 +45,7 @@
 
 ## Установка
 
-1. Скачайте установочный архив **`SlicePin-0.8.0-alpha.zip`**.
+1. Скачайте установочный архив **`SlicePin-0.8.*-alpha.zip`**.
 2. В Blender откройте **Edit → Preferences → Get Extensions → Install from Disk…**.
 3. Выберите архив и включите SlicePin. После обновления перезапустите Blender.
 4. Откройте боковую панель 3D-вида клавишей **N** и выберите вкладку **SlicePin**.
@@ -108,7 +108,8 @@
 **Author: AurumWise**
 
 - [YouTube](https://www.youtube.com/@AurumWise) — связь с автором.
-- [Boosty](https://boosty.to/aurumwise) — обновления и связь с автором.
+- [Boosty](https://boosty.to/aurumwise) — связь с автором.
+- [VK]([https://boosty.to/aurumwise](https://vk.ru/aurumwise)) — связь с автором.
 
 ## Лицензия
 
