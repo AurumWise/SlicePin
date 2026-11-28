@@ -92,9 +92,15 @@ class CT_PT_main(Panel):
                 layout.operator('contour.capture_command',text='Готово',icon='CHECKMARK').command='FINISH'
                 layout.operator('contour.capture_command',text='Отменить',icon='CANCEL').command='CANCEL'
             else:
-                box.label(text=('Правка' if getattr(session,'editing',False) else 'Рисование')+f' · контур {len(session.completed)+1}/{session.total}',icon='GREASEPENCIL')
-                message(box,'Ctrl + ЛКМ: двигать поставленную точку')
-                layout.operator('contour.capture_command',text='Готово · замкнуть контур',icon='CHECKMARK').command='FINISH'
+                projected=getattr(session,'projected',False)
+                if projected:
+                    box.label(text='Рисование · '+('Кривая' if session.mode=='CURVE' else 'Плоскость'),icon='GREASEPENCIL')
+                    if session.method=='POLYLINE':message(box,'ЛКМ: точки · Ctrl + ЛКМ: двигать узел')
+                    else:message(box,'Зажмите ЛКМ, проведите штрих и отпустите')
+                else:
+                    box.label(text=('Правка' if getattr(session,'editing',False) else 'Рисование')+f' · контур {len(session.completed)+1}/{session.total}',icon='GREASEPENCIL')
+                    message(box,'Ctrl + ЛКМ: двигать поставленную точку')
+                layout.operator('contour.capture_command',text='Готово · закончить штрих' if projected else 'Готово · замкнуть контур',icon='CHECKMARK').command='FINISH'
                 layout.operator('contour.capture_command',text='Отменить',icon='CANCEL').command='CANCEL'
                 live=getattr(session,'live',None)
                 if getattr(session,'click_warning',''):message(layout,session.click_warning,icon='INFO')
@@ -141,6 +147,7 @@ class CT_PT_contours(Stage,Panel):
         label='Нарисовать плоскость' if s.mode=='PLANE' else 'Нарисовать кривую' if s.mode=='CURVE' else 'Нарисовать контуры'
         row=layout.row();row.scale_y=1.2
         row.operator('contour.draw_outline',text=label,icon='GREASEPENCIL')
+        if s.mode=='CURVE':message(layout,'Штрих только через нужную часть; концы — в пустом месте.')
         if s.outlines:
             layout.separator(factor=.4)
             layout.template_list('CT_UL_outlines','',s,'outlines',s,'active',rows=3)

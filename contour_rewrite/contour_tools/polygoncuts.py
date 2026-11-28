@@ -103,6 +103,9 @@ def graph(mesh,item,source):
 
 
 def split(mesh,item,source):
+    if item.kind=='CURVE':
+        from .projectedcuts import split as finite_split
+        return finite_split(mesh,item,source,polygons=True)
     bm,routes,groups,field=graph(mesh,item,source)
     if not routes:bm.free();return []
     parts,_=geo.surface_split(mesh,[],prepared_graph=(bm,routes,groups),patch_factory=field.patch)
@@ -110,6 +113,9 @@ def split(mesh,item,source):
 
 
 def preview(mesh,item,source):
+    if item.kind=='CURVE':
+        from .workflow import outlines_world
+        return projections.curtain(item,outlines_world(item),source)
     bm,routes,_,field=graph(mesh,item,source)
     try:
         positions=[];faces=[]

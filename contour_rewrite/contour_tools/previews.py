@@ -47,15 +47,15 @@ def create_projected(context,settings,points,direction,right,up,camera,perspecti
             data=bpy.data.curves.new(item.name,'CURVE')
             data.dimensions,data.resolution_u='3D',8
             spline=data.splines.new('BEZIER')
-            # Keep a manageable set of controls while retaining the hand stroke.
-            stride=max(1,int(len(points)/40))
-            controls=points[::stride]
-            if (controls[-1]-points[-1]).length>1e-8:controls.append(points[-1])
+            # Preserve the hand stroke within its geometric tolerance; taking
+            # every Nth sample loses short bends, while auto handles invent them.
+            from .data import millimeters
+            controls=projections.simplify_stroke(points,millimeters(context.scene,item.curve_tolerance_mm))
             spline.bezier_points.add(len(controls)-1)
             inverse=settings.source.matrix_world.inverted()
             for control,p in zip(spline.bezier_points,controls):
                 control.co=inverse@p
-                control.handle_left_type=control.handle_right_type='AUTO'
+                control.handle_left_type=control.handle_right_type='VECTOR'
             spline.use_cyclic_u=False
             helper=bpy.data.objects.new(item.name,data)
             helper.parent=settings.source
@@ -94,7 +94,9 @@ def refresh_item(context,item):
     from .workflow import outlines_world,remove_object
     from .actions import helpers_collection,tag_helper
     from .data import effective_cut_mode
-    polygon=effective_cut_mode(item)=='POLYGONS'
+    # An open curve always previews its finite curtain, without intersecting
+    # the source skin in the UI timer or while finishing a mouse stroke.
+    polygon=effective_cut_mode(item)=='POLYGONS' and item.kind=='PLANE'
     if item.kind=='PLANE' and not polygon:
         if item.surface:remove_object(item.surface);item.surface=None
         item.surface_error='';return

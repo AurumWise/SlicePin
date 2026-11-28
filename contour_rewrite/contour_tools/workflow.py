@@ -193,29 +193,13 @@ def build(context, settings):
                 raise geo.GeometryError(f"{operation.name}: плоскость не пересекает детали")
             meshes = next_meshes
         for operation in (item for item in operations if item.kind=='CURVE'):
-            if effective_cut_mode(operation)=='POLYGONS':
-                from .polygoncuts import split
-                next_meshes=[];changed=False
-                for mesh in meshes:
-                    parts=split(mesh,operation,source)
-                    if parts:next_meshes.extend(adopt(part) for part in parts);changed=True
-                    else:next_meshes.append(mesh)
-                if not changed:raise geo.GeometryError(operation.name+': штрих не разделил модель')
-                meshes=next_meshes;continue
-            volume=adopt(projections.partition_volume(operation,outlines_world(operation),source))
-            cutter=link(volume)
+            from .projectedcuts import split
             next_meshes=[];changed=False
             for mesh in meshes:
-                obj=link(mesh)
-                normalized=adopt(geo.boolean_ready(mesh))
-                prepared={'mesh':normalized,'before':geo.mesh_metrics(mesh),'normalized':geo.mesh_metrics(normalized)}
-                a=adopt(boolean_result(obj,cutter,context,'INTERSECT',strict=False,prepared=prepared))
-                b=adopt(boolean_result(obj,cutter,context,'DIFFERENCE',strict=False,prepared=prepared))
-                if a.polygons and b.polygons:
-                    next_meshes.extend((a,b));changed=True
+                parts=split(mesh,operation,source,polygons=effective_cut_mode(operation)=='POLYGONS')
+                if parts:
+                    next_meshes.extend(adopt(part) for part in parts);changed=True
                 else:next_meshes.append(mesh)
-                bpy.data.objects.remove(obj,do_unlink=True);objects.remove(obj)
-            bpy.data.objects.remove(cutter,do_unlink=True);objects.remove(cutter)
             if not changed:raise geo.GeometryError(operation.name+': штрих не разделил модель')
             meshes=next_meshes
         bodies = [link(mesh) for mesh in meshes]

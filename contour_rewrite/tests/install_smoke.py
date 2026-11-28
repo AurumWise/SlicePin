@@ -8,7 +8,7 @@ import zipfile
 import bpy
 
 ROOT=Path(__file__).resolve().parents[1]
-archive=ROOT.parent/'SlicePin-0.7.7-alpha.zip'
+archive=ROOT.parent/'SlicePin-0.7.8-alpha.zip'
 qa_root=(ROOT/'test_results').resolve()
 with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     repo_dir=Path(temp).resolve()
@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     bpy.ops.preferences.addon_enable(module=name)
     module=importlib.import_module(name)
     assert Path(module.__file__).resolve().parent==package
-    assert module.bl_info['version']==(0,7,7) and module.bl_info['name']=='SlicePin'
+    assert module.bl_info['version']==(0,7,8) and module.bl_info['name']=='SlicePin'
     assert hasattr(bpy.context.scene,'contour_settings')
     assert hasattr(bpy.types,'CT_PT_main')
     community=importlib.import_module(name+'.community')
@@ -192,6 +192,22 @@ with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
         assert len(list(Path(export_dir).glob('*.stl')))==2
     assert community.COMMUNITY_LINKS['YOUTUBE'][2]=='Связь с автором'
     assert community.COMMUNITY_LINKS['BOOSTY'][2]=='Обновления и связь с автором'
+    from finite_curve_fixture import letter_sha
+    sha=bpy.data.objects.new('Installed finite curve QA',letter_sha())
+    bpy.context.scene.collection.objects.link(sha)
+    settings.source=sha;settings.mode='CURVE';settings.cut_mode='LINE';settings.connector_enabled=False
+    bpy.context.view_layer.update()
+    operation=preview.create_projected(bpy.context,settings,[Vector((-3,0,0)),Vector((0,1,0)),Vector((3,0,0))],
+        Vector((0,0,-1)),Vector((1,0,0)),Vector((0,1,0)),Vector((0,0,40)))
+    finite_parts=workflow.build(bpy.context,settings)
+    assert len(finite_parts)==2 and all(geometry.mesh_metrics(o.data)['nonmanifold']==0 for o in finite_parts)
+    small=min(finite_parts,key=lambda o:geometry.mesh_metrics(o.data)['volume'])
+    assert min(v.co.x for v in small.data.vertices)>=-1.5001 and max(v.co.x for v in small.data.vertices)<=1.5001
+    settings.cut_mode='POLYGONS'
+    finite_parts=workflow.build(bpy.context,settings)
+    assert len(finite_parts)==2 and all(geometry.mesh_metrics(o.data)['nonmanifold']==0 for o in finite_parts)
+    small=min(finite_parts,key=lambda o:geometry.mesh_metrics(o.data)['volume'])
+    assert min(v.co.x for v in small.data.vertices)>=-1.5001 and max(v.co.x for v in small.data.vertices)<=1.5001
     report={'blender':bpy.app.version_string,'archive':archive.name,'entries':names,
             'module':name,'registered':True,'native_icons_valid':True,'bytecode_excluded':True,
             'installed_plane_and_pin':True,'installed_pocket_and_insert':True,'installed_region_selection':True,
@@ -199,6 +215,7 @@ with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
             'installed_both_pocket_styles':True,'four_stage_panels':True,'shared_cut_selector':True,'hand_stroke_default':True}
     report['installed_spatial_cap_and_worker']=True
     report['installed_recursive_hidden_collection_export']=True
+    report['installed_finite_curve_middle_stem_only']=True
     report['installed_two_pins']=True;report['pin_hold_keymaps']=True
     report['service_icons_loaded']=True
     report['installed_live_fill_and_repair']=True;report['localized_error_polygons']=True

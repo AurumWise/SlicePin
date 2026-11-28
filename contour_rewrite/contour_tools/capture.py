@@ -75,10 +75,14 @@ class CT_OT_draw(Operator):
         self.source.hide_set(False)
         for obj in results(self.settings):obj.hide_set(True)
         context.view_layer.update()
-        mesh=geo.snapshot(self.source,context.evaluated_depsgraph_get())
-        self.tree,self.scale=geo.mesh_bvh(mesh),geo.extent(mesh)
-        self.preview_mesh=mesh if not self.projected else None
-        if self.projected:bpy.data.meshes.remove(mesh)
+        if self.projected:
+            corners=source_corners(self.source)
+            self.scale=max((a-b).length for a in corners for b in corners)
+            self.tree=None;self.preview_mesh=None
+        else:
+            mesh=geo.snapshot(self.source,context.evaluated_depsgraph_get())
+            self.tree,self.scale=geo.mesh_bvh(mesh),geo.extent(mesh)
+            self.preview_mesh=mesh
         self.points,self.completed,self.down,self.missed=[],[],False,False
         self.click_warning=''
         self.drag_target=None
@@ -87,7 +91,7 @@ class CT_OT_draw(Operator):
             spline=self.edit_item.helper.data.splines[0]
             controls=spline.bezier_points if spline.type=='BEZIER' else spline.points
             matrix=world_matrix(self.edit_item.helper)
-            self.points=[self.tree.find_nearest(matrix@Vector(p.co[:3]))[0] for p in controls]
+            self.points=[matrix@Vector(p.co[:3]) if self.projected else self.tree.find_nearest(matrix@Vector(p.co[:3]))[0] for p in controls]
             self.method='POLYLINE'
         self.live=None
         if not self.projected:
@@ -169,7 +173,7 @@ class CT_OT_draw(Operator):
 
     def draw_nodes(self):
         """Pixel-sized, outlined markers stay readable against any model."""
-        if bpy.context.area!=self.area or self.projected:return
+        if bpy.context.area!=self.area:return
         groups=[]
         for loop in self.completed:
             groups.append((loop,(.4,.8,1,1)))
@@ -194,7 +198,9 @@ class CT_OT_draw(Operator):
         try:
             active=[]
             for points,color in groups:
-                projected=[view3d_utils.location_3d_to_region_2d(self.region,self.rv3d,p) for p in points]
+                display=points
+                if self.projected and self.method=='FREEHAND':display=[points[0]]+([points[-1]] if len(points)>1 else [])
+                projected=[view3d_utils.location_3d_to_region_2d(self.region,self.rv3d,p) for p in display]
                 visible=[p for p in projected if p is not None]
                 discs(visible,6.5,(.035,.035,.035,1))
                 discs(visible,4.5,color)
@@ -323,7 +329,7 @@ class CT_OT_draw(Operator):
             self.refresh_live()
             self.header();return {'RUNNING_MODAL'}
         if event.type=='LEFTMOUSE' and event.value in {'PRESS','DOUBLE_CLICK'}:
-            if not self.projected and (event.ctrl or self.editing):
+            if (not self.projected or self.method=='POLYLINE') and (event.ctrl or self.editing):
                 mouse=Vector((event.mouse_x-self.region.x,event.mouse_y-self.region.y))
                 candidates=[]
                 for points in [self.points]+self.completed:
