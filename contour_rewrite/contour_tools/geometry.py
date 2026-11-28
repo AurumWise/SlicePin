@@ -17,12 +17,41 @@ from mathutils.geometry import tessellate_polygon, intersect_line_line
 
 
 class GeometryError(ValueError):
-    def __init__(self,message,*,segments=(),polygons=(),patch=None):
+    def __init__(self,message,*,segments=(),polygons=(),patch=None,reason=''):
         super().__init__(message)
         # Copy positions now: the temporary BMesh is freed before UI feedback.
         self.segments=[tuple(Vector(p) for p in edge) for edge in segments]
         self.polygons=[tuple(Vector(p) for p in face) for face in polygons]
         self.patch=patch
+        self.reason=reason
+
+
+def connected_outline_error(bm,routes,barriers):
+    """Show a real surviving face path across a closed rim, never invent a cut."""
+    from collections import deque
+    edge=next((bm.edges.get((bm.verts[a],bm.verts[b]))
+               for route in routes for a,b in zip(route,route[1:]+route[:1])
+               if len(bm.edges.get((bm.verts[a],bm.verts[b])).link_faces)==2),None)
+    path=[]
+    if edge is not None:
+        start,goal=edge.link_faces
+        queue=deque([start]);previous={start:None}
+        while queue:
+            face=queue.popleft()
+            if face==goal:break
+            for adjacent in face.edges:
+                if adjacent.index in barriers:continue
+                for other in adjacent.link_faces:
+                    if other not in previous:
+                        previous[other]=face;queue.append(other)
+        if goal in previous:
+            face=goal
+            while face is not None:
+                path.append(face);face=previous[face]
+    centers=[face.calc_center_median() for face in path]
+    return GeometryError('Контур замкнут, но стороны соединены в другом месте. Красным показан путь соединения.',
+                         reason='CONNECTED',polygons=[[v.co for v in face.verts] for face in path],
+                         segments=list(zip(centers,centers[1:])))
 
 
 def extent(mesh):
@@ -355,7 +384,7 @@ def _polygon_graph(mesh, loops, require_split=True,smoothing=None):
             routes.append(route); barriers.update(edges); used.update(route)
         groups = face_groups(bm, barriers)
         if require_split and len(groups)<=len(face_groups(bm,set())):
-            raise GeometryError('Обводки не разделили поверхность; проверьте все места соединения')
+            raise connected_outline_error(bm,routes,barriers)
         if smoothing:
             for route,iterations in zip(routes,smoothing):
                 if iterations:smooth_route(bm,route,source_tree,iterations)

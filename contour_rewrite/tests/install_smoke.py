@@ -8,7 +8,7 @@ import zipfile
 import bpy
 
 ROOT=Path(__file__).resolve().parents[1]
-archive=ROOT.parent/'SlicePin-0.8.3-alpha.zip'
+archive=ROOT.parent/'SlicePin-0.8.4-alpha.zip'
 qa_root=(ROOT/'test_results').resolve()
 with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     repo_dir=Path(temp).resolve()
@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     bpy.ops.preferences.addon_enable(module=name)
     module=importlib.import_module(name)
     assert Path(module.__file__).resolve().parent==package
-    assert module.bl_info['version']==(0,8,3) and module.bl_info['name']=='SlicePin'
+    assert module.bl_info['version']==(0,8,4) and module.bl_info['name']=='SlicePin'
     assert hasattr(bpy.context.scene,'contour_settings')
     assert hasattr(bpy.types,'CT_PT_main')
     community=importlib.import_module(name+'.community')

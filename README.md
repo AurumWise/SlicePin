@@ -2,7 +2,7 @@
 
 Аддон для Blender для разделения 3D-моделей на детали для печати, создания пазов со вставками и соединений с шипами и ответными отверстиями.
 
-**Версия:** 0.8.3 alpha · **Автор:** AurumWise
+**Версия:** 0.8.4 alpha · **Автор:** AurumWise
 
 [Релизы](https://github.com/AurumWise/slicepin/releases) · [Сообщить об ошибке](https://github.com/AurumWise/slicepin/issues)
 
@@ -45,7 +45,7 @@
 
 ## Установка
 
-1. Скачайте установочный архив **`SlicePin-0.8.3-alpha.zip`**.
+1. Скачайте установочный архив **`SlicePin-0.8.4-alpha.zip`**.
 2. В Blender откройте **Edit → Preferences → Get Extensions → Install from Disk…**.
 3. Выберите архив и включите SlicePin. После обновления перезапустите Blender.
 4. Откройте боковую панель 3D-вида клавишей **N** и выберите вкладку **SlicePin**.

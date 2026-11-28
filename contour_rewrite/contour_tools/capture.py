@@ -13,6 +13,15 @@ from . import geometry as geo
 from .projections import source_corners
 
 
+def remaining_connection(session):
+    return (getattr(session,'mode','')=='SURFACE' and
+            getattr(getattr(session,'live',None),'reason','')=='CONNECTED')
+
+
+def can_advance_contact(session):
+    return remaining_connection(session) and len(session.completed)+1<session.total
+
+
 def prepared_points(points,matrix,tree,tolerance,bind=False):
     """Check the coordinates that will actually be stored by the final helper."""
     points=geo.clean_loop(points,tolerance)
@@ -251,11 +260,11 @@ class CT_OT_draw(Operator):
             if live.worker and live.pending:
                 self.finish_requested=True;live.validate(immediate=True);self.area.tag_redraw()
                 return {'RUNNING_MODAL'}
-            if live.error:
+            if live.error and not can_advance_contact(self):
                 self.finish_requested=False;self.report({'WARNING'},'Исправьте красный участок. Контур остаётся в редакторе.')
                 self.area.tag_redraw();return {'RUNNING_MODAL'}
         try:
-            if self.editing:
+            if self.editing and self.total==1:
                 replace_points(self.edit_item,self.points)
                 self.edit_item.helper.hide_set(False)
                 for pin in self.edit_item.pins:
@@ -277,7 +286,18 @@ class CT_OT_draw(Operator):
                     self.refresh_live()
                     self.header();return {'RUNNING_MODAL'}
                 batch=uuid.uuid4().hex
-                for loop in self.completed:
+                loops=self.completed
+                if self.editing:
+                    replace_points(self.edit_item,loops[0])
+                    self.edit_item.helper.hide_set(False)
+                    self.edit_item.batch_uid=batch
+                    from .feedback import prepare_item
+                    try:prepare_item(context,self.edit_item)
+                    except (ValueError,RuntimeError) as error:self.report({'WARNING'},str(error))
+                    for pin in self.edit_item.pins:
+                        if pin.preview:pin.preview.hide_set(not pin.enabled)
+                    loops=loops[1:]
+                for loop in loops:
                     # Surface contacts preserve the clicked polygon on the skin;
                     # they are not converted into camera-facing Bezier sheets.
                     item=add_outline(context,self.settings,loop,method='FREEHAND')
@@ -300,11 +320,16 @@ class CT_OT_draw(Operator):
         if command=='CANCEL' or (event.type in {'ESC','RIGHTMOUSE','TAB'} and event.value=='PRESS'):
             self.cleanup();return {'CANCELLED'}
         if command=='FINISH':return self.finish(context)
+        if command=='ADD_CONTACT':
+            if (remaining_connection(self) and not self.live.pending and len(self.points)>=3):
+                self.total=max(self.total,len(self.completed)+2)
+                return self.finish(context)
+            return {'RUNNING_MODAL'}
         if event.type=='TIMER':
             if not self.down and self.drag_target is None and self.live and self.live.validate():self.area.tag_redraw()
             if getattr(self,'finish_requested',False) and self.live and not self.live.pending:
                 self.finish_requested=False
-                if self.live.checked:return self.finish(context)
+                if self.live.checked or can_advance_contact(self):return self.finish(context)
                 if self.live.error:self.report({'WARNING'},'Стык не прошёл проверку. Исправьте красный участок.')
             return {'RUNNING_MODAL'}
         if self.live and event.type in {'MOUSEMOVE','LEFTMOUSE','MIDDLEMOUSE','WHEELUPMOUSE','WHEELDOWNMOUSE','NDOF_MOTION'}:

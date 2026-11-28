@@ -141,7 +141,7 @@ def main(directory):
                     if bm is not None:bm.free()
             if aborted:last_activity=time.monotonic();continue
         if cancelled():last_activity=time.monotonic();continue
-        atomic_json(directory/'response.json',{'revision':last_revision,'checked':preview.checked,'error':preview.error,
+        atomic_json(directory/'response.json',{'revision':last_revision,'checked':preview.checked,'error':preview.error,'reason':preview.reason,
                                               'surface':[[list(p) for p in tri] for tri in preview.surface],
                                               'red':[[list(p) for p in tri] for tri in preview.red],
                                               'edges':[[list(p) for p in edge] for edge in preview.edges]})

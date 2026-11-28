@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "contour_tools"
-version = "0.8.3"
+version = "0.8.4"
 name = "SlicePin"
 tagline = "Draw projected cuts, fitted pins, pockets and separate inserts"
 maintainer = "AurumWise"

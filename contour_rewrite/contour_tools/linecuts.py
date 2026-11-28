@@ -221,7 +221,7 @@ def surface_graph(mesh,loops,require_split,smoothing,modes):
                 barriers.add(edge.index)
         groups=geo.face_groups(result,barriers)
         if require_split and len(groups)<=len(geo.face_groups(result,set())):
-            raise geo.GeometryError('Обводки не разделили поверхность; проверьте все места соединения')
+            raise geo.connected_outline_error(result,routes,barriers)
         result.normal_update();output=result;result=None
         return output,routes,groups
     finally:

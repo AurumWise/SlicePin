@@ -109,6 +109,7 @@ def mark(context,item,error,mesh=None):
             obj.parent=item.source;obj.matrix_parent_inverse=Matrix.Identity(4);obj.matrix_basis=Matrix.Identity(4)
             tag_helper(obj,context.scene.contour_settings);item.diagnostic=obj
         obj['contour_diagnostic']=True
+        obj['contour_reason']=getattr(error,'reason','')
         obj['contour_problem_segments']=len(segments)
         obj.display_type='WIRE';obj.hide_select=True;obj.hide_set(False)
         obj.color=(1,.06,.03,1)
@@ -161,7 +162,7 @@ class LivePreview:
         self.mesh=mesh;self.tree=tree or geo.mesh_bvh(mesh);self.mode=mode;self.smoothing=smoothing
         self.kind=kind;self.seed=seed
         self.scale=geo.extent(mesh);self.signature=None;self.loops=[]
-        self.surface=[];self.red=[];self.edges=[];self.error='';self.checked=False
+        self.surface=[];self.red=[];self.edges=[];self.error='';self.reason='';self.checked=False
         self.changed=0.;self.duration=0.;self.pending=False;self.draft_cache={}
         self.revision=0;self.submitted=-1;self.worker=None;self.async_failed=False
         self.message='Поставьте три точки для предпросмотра стыка'
@@ -191,7 +192,7 @@ class LivePreview:
                 self.surface=[tuple(Vector(p) for p in tri) for tri in result['surface']]
                 self.red=[tuple(Vector(p) for p in tri) for tri in result['red']]
                 self.edges=[tuple(Vector(p) for p in edge) for edge in result['edges']]
-                self.checked=result['checked'];self.error=result['error'];self.pending=False
+                self.checked=result['checked'];self.error=result['error'];self.reason=result.get('reason','');self.pending=False
                 self.message=self.error or 'Граница и стык проверены'
                 return True
         except (OSError,ValueError,RuntimeError) as error:
@@ -202,6 +203,7 @@ class LivePreview:
 
     def failure(self,error,fallback=()):
         self.error=str(error);self.checked=False;self.message=self.error
+        self.reason=getattr(error,'reason','')
         self.red,self.edges=issue_geometry(error,self.mesh,self.tree,fallback)
         if getattr(error,'patch',None):self.surface=contained_draft(error.patch,self.tree,self.scale*1e-7)
 
@@ -224,6 +226,7 @@ class LivePreview:
         if item.surface_error:
             self.error=item.surface_error;self.message=self.error
             if item.diagnostic:
+                self.reason=item.diagnostic.get('contour_reason','')
                 data=item.diagnostic.data;matrix=world_matrix(item.diagnostic)
                 coords=[matrix@v.co for v in data.vertices]
                 self.red=triangles([[coords[i] for i in f.vertices] for f in data.polygons])
@@ -236,7 +239,7 @@ class LivePreview:
         if signature==self.signature:return False
         self.revision+=1
         self.signature=signature;self.loops=[[Vector(p) for p in loop] for loop in loops if len(loop)>=3]
-        self.surface=[];self.red=[];self.edges=[];self.error='';self.checked=False
+        self.surface=[];self.red=[];self.edges=[];self.error='';self.reason='';self.checked=False
         self.changed=perf_counter();self.pending=bool(self.loops)
         self.message='Эскиз стыка · идёт проверка' if self.loops else 'Поставьте три точки для предпросмотра стыка'
         self.draft_cache={key:value for key,value in self.draft_cache.items() if key in signature}
@@ -285,7 +288,7 @@ class LivePreview:
                 for route in routes:
                     surface.extend(patch_triangles(for_graph(self.mesh,bm,route,groups)))
                 self.surface=surface
-            self.red=[];self.edges=[];self.error='';self.checked=True
+            self.red=[];self.edges=[];self.error='';self.reason='';self.checked=True
             self.message='Граница и стык проверены'
         except (ValueError,RuntimeError) as error:
             self.failure(error,self.loops[-1] if self.loops else [])

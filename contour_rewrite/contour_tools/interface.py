@@ -116,8 +116,13 @@ class CT_PT_main(Panel):
                     if getattr(session,'finish_requested',False):message(layout,'Проверяю стык перед завершением…',icon='TIME')
                     if live.error:
                         warning=layout.box();warning.alert=True
-                        message(warning,'Проблемные места — красным',icon='ERROR')
+                        connected=getattr(live,'reason','')=='CONNECTED'
+                        message(warning,'Путь соединения — красным' if connected else 'Проблемные места — красным',icon='ERROR')
                         message(warning,live.error)
+                        if connected and getattr(session,'mode','')=='SURFACE':
+                            message(layout,'Обведите оставшееся соединение. Первая обводка сохранится.')
+                            row=layout.row();row.enabled=not live.pending and len(session.points)>=3
+                            row.operator('contour.capture_command',text='Добавить ещё обводку',icon='ADD').command='ADD_CONTACT'
                     else:message(layout,live.message,icon='CHECKMARK' if live.checked else 'INFO')
             layout.label(text='Enter: готово · Esc: отмена')
             return
