@@ -29,7 +29,10 @@ def set_region(context,item,world_point):
         obj.parent=item.source;obj.matrix_parent_inverse=Matrix.Identity(4)
     obj.matrix_basis=world_matrix(item.source).inverted()@Matrix.Translation(world_point)
     obj.hide_set(False)
-    context.scene.contour_settings.status='Область паза выбрана щелчком; постройте результат'
+    from .feedback import prepare_item
+    try:prepare_item(context,item)
+    except (ValueError,RuntimeError):pass  # Keep the chosen region editable.
+    context.scene.contour_settings.status='Область паза выбрана; проверьте дно и глубину'
 
 
 class CT_OT_pick_region(Operator):
@@ -72,6 +75,9 @@ class CT_OT_pick_region(Operator):
         item=active_outline(context.scene.contour_settings)
         item.pocket_seed_set=False
         if item.pocket_marker:remove_object(item.pocket_marker);item.pocket_marker=None
+        from .feedback import prepare_item
+        try:prepare_item(context,item)
+        except (ValueError,RuntimeError):pass
         return {'FINISHED'}
 
     def cleanup(self,restore=True):

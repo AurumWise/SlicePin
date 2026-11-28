@@ -8,7 +8,7 @@ import zipfile
 import bpy
 
 ROOT=Path(__file__).resolve().parents[1]
-archive=ROOT.parent/'SlicePin-0.7.9-alpha.zip'
+archive=ROOT.parent/'SlicePin-0.8.0-alpha.zip'
 qa_root=(ROOT/'test_results').resolve()
 with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     repo_dir=Path(temp).resolve()
@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     bpy.ops.preferences.addon_enable(module=name)
     module=importlib.import_module(name)
     assert Path(module.__file__).resolve().parent==package
-    assert module.bl_info['version']==(0,7,9) and module.bl_info['name']=='SlicePin'
+    assert module.bl_info['version']==(0,8,0) and module.bl_info['name']=='SlicePin'
     assert hasattr(bpy.context.scene,'contour_settings')
     assert hasattr(bpy.types,'CT_PT_main')
     community=importlib.import_module(name+'.community')
@@ -97,6 +97,10 @@ with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     picking=importlib.import_module(name+'.picking')
     picking.set_region(bpy.context,item,Vector((0,0,10)))
     assert item.pocket_seed_set and item.pocket_marker
+    assert item.surface and item.surface.get('contour_pocket_bottom')
+    item.depth_mm=3
+    assert not item.surface_error
+    assert all(abs(v.co.z-6.85)<1e-4 for v in item.surface.data.vertices)
     parts=workflow.build(bpy.context,settings)
     assert len(parts)==2 and sum(bool(o.get('contour_is_insert')) for o in parts)==1
     assert all(geometry.mesh_metrics(o.data)['nonmanifold']==0 for o in parts)

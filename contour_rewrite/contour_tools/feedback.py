@@ -76,19 +76,11 @@ def prepare_item(context,item):
         from .caps import prepare
         return prepare(context,item)
     if item.kind!='GROOVE':return
-    from .workflow import outlines_world
-    from .pockets import region_group
-    mesh=geo.snapshot(item.source,context.evaluated_depsgraph_get());bm=None
-    try:
-        bm,routes,groups=geo.surface_graph(mesh,[outlines_world(item)],modes=[item.surface_cut_mode])
-        seed=item.source.matrix_world@Vector(item.pocket_seed) if item.pocket_seed_set else None
-        region_group(bm,routes,groups,seed)
-        item.surface_error='';clear(item)
+    from .pocketpreview import prepare
+    try:return prepare(context,item)
     except (ValueError,RuntimeError) as error:
-        item.surface_error=str(error);mark(context,item,error,mesh);raise
-    finally:
-        if bm is not None:bm.free()
-        bpy.data.meshes.remove(mesh)
+        if item.surface:item.surface['contour_pocket_invalid']=True
+        item.surface_error=str(error);mark(context,item,error);raise
 
 
 def mark(context,item,error,mesh=None):
@@ -152,6 +144,9 @@ def draw_saved():
     if not settings:return
     from .projections import world_matrix
     for item in settings.outlines:
+        if item.enabled and item.kind=='GROOVE':
+            from .pocketpreview import draw
+            draw(item)
         obj=item.diagnostic
         if not item.enabled or not item.surface_error or not obj or obj.hide_get():continue
         matrix=world_matrix(obj);data=obj.data

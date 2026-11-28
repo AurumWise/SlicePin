@@ -48,12 +48,27 @@ def cut_changed(self, context):
         refresh_item(context, self)
 
 
+def pocket_changed(self,context):
+    if PLAN_LOADING or not context or self.kind!='GROOVE':return
+    from .pocketpreview import changed
+    changed(self,context)
+
+
+def pocket_clearance_changed(self,context):
+    if PLAN_LOADING or not context or self.kind!='GROOVE':return
+    from .pocketpreview import changed
+    changed(self,context,reroute=True)
+
+
 def units_changed(self,context):
     if PLAN_LOADING:return
     if context:
         from .connectors import refresh_pin
         for item in self.outlines:
             for pin in item.pins:refresh_pin(pin,context.scene)
+            if item.kind=='GROOVE':
+                from .pocketpreview import changed
+                changed(item,context,reroute=True)
 
 
 CUT_MODES=[('LINE','По линии','Разрезать полигоны по нарисованному контуру, без ступенек по рёбрам'),
@@ -74,7 +89,7 @@ def surface_mode_changed(self,context):
         elif self.kind in {'PLANE','CURVE'}:
             from .previews import refresh_item
             refresh_item(context,self)
-        self.surface_error=''
+        if self.kind!='GROOVE':self.surface_error=''
     except (ValueError,RuntimeError) as error:
         self.surface_error=str(error);context.scene.contour_settings.status=str(error)
 
@@ -149,6 +164,7 @@ class CT_Outline(PropertyGroup):
     diagnostic: PointerProperty(type=bpy.types.Object)
     pocket_seed: FloatVectorProperty(size=3)
     pocket_seed_set: BoolProperty(default=False)
+    show_pocket_bottom: BoolProperty(name='Показать дно',default=True)
     view_direction: FloatVectorProperty(size=3,default=(0,0,-1))
     view_right: FloatVectorProperty(size=3,default=(1,0,0))
     view_up: FloatVectorProperty(size=3,default=(0,1,0))
@@ -164,10 +180,10 @@ class CT_Outline(PropertyGroup):
     surface_error: StringProperty(default='')
     points: CollectionProperty(type=CT_Point)
     width_mm: FloatProperty(name="Ширина, мм", default=1.2, min=.01, max=1000)
-    clearance_mm: FloatProperty(name="Зазор на сторону, мм", default=.15, min=0)
-    bottom_gap_mm: FloatProperty(name="Зазор под вставкой, мм", default=.15, min=0)
-    depth_mm: FloatProperty(name="Глубина, мм", default=2., min=.01, max=1000)
-    floor_mm: FloatProperty(name="Остаток стенки, мм", default=.4, min=.01, max=1000)
+    clearance_mm: FloatProperty(name="Зазор на сторону, мм", default=.15, min=0,update=pocket_clearance_changed)
+    bottom_gap_mm: FloatProperty(name="Зазор под вставкой, мм", default=.15, min=0,update=pocket_changed)
+    depth_mm: FloatProperty(name="Глубина, мм", default=2., min=.01, max=1000,update=pocket_changed)
+    floor_mm: FloatProperty(name="Остаток стенки, мм", default=.4, min=.01, max=1000,update=pocket_changed)
 
 
 class CT_Plan(PropertyGroup):

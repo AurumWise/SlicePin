@@ -187,6 +187,7 @@ class CT_OT_plane(Operator):
 from .capture import CT_OT_draw
 from .deform import CT_OT_surface
 from .picking import CT_OT_pick_region
+from .pocketpreview import CT_OT_pocket_bottom,CT_GGT_pocket_bottom
 from .pinmotion import CT_OT_pin_hold
 
 
@@ -451,7 +452,7 @@ class CT_OT_community(Operator):
         return bpy.ops.wm.url_open(url=COMMUNITY_LINKS[self.service][1])
 
 
-CLASSES = (CT_OT_tool, CT_OT_visibility, CT_OT_target, CT_OT_plane, CT_OT_draw, CT_OT_capture_command, CT_OT_surface, CT_OT_pick_region, CT_OT_edit, CT_OT_finish_edit, CT_OT_pin, CT_OT_pin_hold, CT_OT_remove,
+CLASSES = (CT_OT_tool, CT_OT_visibility, CT_OT_target, CT_OT_plane, CT_OT_draw, CT_OT_capture_command, CT_OT_surface, CT_OT_pick_region, CT_OT_pocket_bottom, CT_GGT_pocket_bottom, CT_OT_edit, CT_OT_finish_edit, CT_OT_pin, CT_OT_pin_hold, CT_OT_remove,
            CT_OT_build, CT_OT_inserts, CT_OT_source, CT_OT_export_options, CT_OT_export, CT_OT_community)
 
 

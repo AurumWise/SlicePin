@@ -81,6 +81,14 @@ class CT_PT_main(Panel):
                 box.label(text='X / Y / Z — ось · Esc — отмена')
                 layout.operator('contour.capture_command',text='Отменить',icon='CANCEL').command='CANCEL'
                 return
+            elif getattr(session,'pocket_depth_edit',False):
+                box.label(text='Глубина паза',icon='MOD_SOLIDIFY')
+                message(box,'Двигайте мышь вдоль жёлтой нормали. Shift — точно.')
+                box.label(text=f'Глубина: {session.item.depth_mm:.2f} мм')
+                if session.item.surface_error:
+                    warning=box.column();warning.alert=True;message(warning,session.item.surface_error)
+                layout.operator('contour.capture_command',text='Готово',icon='CHECKMARK').command='FINISH'
+                layout.operator('contour.capture_command',text='Отменить',icon='CANCEL').command='CANCEL'
             elif getattr(session,'pocket_picking',False):
                 box.label(text='Выбор области паза',icon='RESTRICT_SELECT_OFF')
                 message(box,'Щёлкните по части модели, которая станет вставкой')
@@ -240,6 +248,11 @@ class CT_PT_setup(Stage,Panel):
             col.prop(parameters,'depth_mm',text='Глубина, мм');col.prop(parameters,'clearance_mm',text='Зазор, мм')
             if item:
                 row=layout.row(align=True)
+                row.operator('contour.pocket_bottom',text='Двигать дно',icon='ORIENTATION_NORMAL').action='MOVE'
+                visible=item.surface and item.show_pocket_bottom
+                row.operator('contour.pocket_bottom',text='',icon='HIDE_OFF' if visible else 'HIDE_ON').action='TOGGLE'
+                message(layout,'Дно повторяет модель. Потяните жёлтую стрелку для изменения глубины.')
+                row=layout.row(align=True)
                 row.operator('contour.pick_pocket_region',text='Выбрать область',icon='RESTRICT_SELECT_OFF')
                 row.operator('contour.pick_pocket_region',text='Авто').clear=True
                 message(layout,'Область выбрана щелчком' if item.pocket_seed_set else 'Область: меньшая по контуру',icon='CHECKMARK' if item.pocket_seed_set else 'INFO')
@@ -276,7 +289,9 @@ class CT_PT_result(Panel):
             row=layout.row(align=True)
             row.operator('contour.show_source',text='Исходник',icon='HIDE_OFF')
             if any(o.get('contour_is_insert') for o in bodies):
-                row.operator('contour.toggle_inserts',text='Вставки',icon='HIDE_OFF')
+                visible=any(o.get('contour_is_insert') and not o.hide_get() for o in bodies)
+                row.operator('contour.toggle_inserts',text='Скрыть вставки' if visible else 'Показать вставки',icon='HIDE_ON' if visible else 'HIDE_OFF')
+                message(layout,'Вставка остаётся в пазу. Скройте её, чтобы увидеть углубление.')
             if context.active_object in bodies:
                 layout.operator('contour.use_active',text='Резать выбранную деталь',icon='MESH_DATA')
         layout.separator(factor=.6)

@@ -20,6 +20,63 @@ def region_group(bm,routes,groups,seed=None):
     return min(candidates,key=lambda g:sum(bm.faces[i].calc_area() for i in g)),boundary
 
 
+def patch_data(bm,group,boundary):
+    bm.normal_update()
+    faces=[bm.faces[i] for i in group]
+    verts=sorted({v for f in faces for v in f.verts},key=lambda v:v.index)
+    indices={v:i for i,v in enumerate(verts)}
+    points=[v.co.copy() for v in verts]
+    normals=[v.normal.normalized() for v in verts]
+    polygons=[tuple(indices[v] for v in f.verts) for f in faces]
+    directed=[];displacements={}
+    for edge in boundary:
+        face=next(f for f in edge.link_faces if f.index in group)
+        loop=next(l for l in face.loops if l.edge==edge)
+        a,b=loop.vert,loop.link_loop_next.vert
+        directed.append((indices[a],indices[b]))
+        outward=(b.co-a.co).cross(face.normal).normalized()
+        for v in (a,b):displacements.setdefault(indices[v],[]).append(outward)
+    return points,normals,polygons,directed,displacements
+
+
+def wall_limits(tree,points,normals,epsilon):
+    """Distance to the opposite wall, in the same columns used by the bottom."""
+    result=[]
+    for p,n in zip(points,normals):
+        hit,_,_,distance=tree.ray_cast(p-n*epsilon*16,-n)
+        if hit is None:
+            # Rays through a shared vertex/edge can miss both triangles due to
+            # floating point error. Retry parallel columns a few epsilons away.
+            tangent=n.orthogonal().normalized()*epsilon*4
+            other=n.cross(tangent)
+            for shift in (tangent,-tangent,other,-other):
+                hit,_,_,distance=tree.ray_cast(p+shift-n*epsilon*16,-n)
+                if hit is not None:break
+        result.append(distance+epsilon*16 if hit is not None else 0.)
+    return result
+
+
+def check_depth(points,polygons,limits,depth,bottom_gap,floor):
+    invalid={i for i,limit in enumerate(limits) if limit<depth+bottom_gap+floor}
+    if invalid:
+        raise geo.GeometryError('Дно паза выходит сквозь стенку: уменьшите глубину или остаток стенки',
+                                polygons=[[points[i] for i in f] for f in polygons if invalid.intersection(f)])
+
+
+def expand_boundary(points,normals,displacements,tree,clearance):
+    expanded=[p.copy() for p in points]
+    if not clearance:return expanded
+    for i,dirs in displacements.items():
+        direction=sum(dirs,Vector()).normalized()
+        miter=min(3.,1/max(.33,min(direction.dot(d) for d in dirs)))
+        candidate=points[i]+direction*clearance*miter
+        hit,n,_,_=tree.find_nearest(candidate)
+        if n.dot(normals[i])<.5:
+            raise geo.GeometryError('Зазор паза пересекает край поверхности',segments=[(points[i],candidate)])
+        expanded[i]=hit
+    return expanded
+
+
 def volumes(mesh, points, depth, clearance, bottom_gap, floor,seed=None,cut_mode='POLYGONS'):
     if depth<=0 or floor<=0 or min(clearance,bottom_gap)<0:
         raise geo.GeometryError('Проверьте глубину, зазор и остаток стенки')
@@ -27,18 +84,9 @@ def volumes(mesh, points, depth, clearance, bottom_gap, floor,seed=None,cut_mode
     outputs=[]
     try:
         group,boundary=region_group(bm,routes,groups,seed)
-        faces=[bm.faces[i] for i in group]
-        verts=sorted({v for f in faces for v in f.verts},key=lambda v:v.index)
-        indices={v:i for i,v in enumerate(verts)}
-        points=[v.co.copy() for v in verts]
-        normals=[v.normal.normalized() for v in verts]
+        points,normals,top_faces,directed,displacements=patch_data(bm,group,boundary)
         tree=geo.mesh_bvh(mesh);epsilon=geo.extent(mesh)*1e-6
-        for p,n in zip(points,normals):
-            skin,face_normal,_,_=tree.find_nearest(p)
-            inward=(n+face_normal).normalized()
-            hit,_,_,distance=tree.ray_cast(skin-inward*epsilon*16,-inward)
-            if hit is None or distance+epsilon*16<depth+bottom_gap+floor:
-                raise geo.GeometryError('Паз выходит сквозь стенку: уменьшите глубину или остаток стенки')
+        check_depth(points,top_faces,wall_limits(tree,points,normals,epsilon),depth,bottom_gap,floor)
         average=sum(normals,Vector()).normalized()
         if average.length<.5 or min(n.dot(average) for n in normals)<.2:
             from .offsets import shells
@@ -46,24 +94,8 @@ def volumes(mesh, points, depth, clearance, bottom_gap, floor,seed=None,cut_mode
             for result in curved:
                 for mat in mesh.materials:result.materials.append(mat)
             return curved
-        top_faces=[tuple(indices[v] for v in f.verts) for f in faces]
-        directed=[];displacements={}
-        for edge in boundary:
-            face=next(f for f in edge.link_faces if f.index in group)
-            loop=next(l for l in face.loops if l.edge==edge)
-            a,b=loop.vert,loop.link_loop_next.vert
-            directed.append((indices[a],indices[b]))
-            outward=(b.co-a.co).cross(face.normal).normalized()
-            for v in (a,b):displacements.setdefault(indices[v],[]).append(outward)
-        expanded=[p.copy() for p in points]
-        for i,dirs in displacements.items():
-            direction=sum(dirs,Vector()).normalized()
-            miter=min(3.,1/max(.33,min(direction.dot(d) for d in dirs)))
-            candidate=points[i]+direction*clearance*miter
-            hit,n,_,_=tree.find_nearest(candidate)
-            if n.dot(normals[i])<.5:
-                raise geo.GeometryError('Зазор паза пересекает край поверхности')
-            expanded[i]=hit
+        expanded=expand_boundary(points,normals,displacements,tree,clearance)
+        check_depth(expanded,top_faces,wall_limits(tree,expanded,normals,epsilon),depth,bottom_gap,floor)
         for is_cavity in (False,True):
             top=expanded if is_cavity else points
             lift=max(epsilon*20,depth*.02) if is_cavity else 0.
