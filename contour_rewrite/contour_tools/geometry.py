@@ -384,6 +384,7 @@ def surface_split(mesh, loops,patch_items=None,prepared_graph=None,patch_factory
             except GeometryError as error:
                 error.outline_index=i;raise
         source_defects=sum(not e.is_manifold for e in bm.edges)
+        repair_winding=bool(source_defects) or any(not e.is_contiguous for e in bm.edges)
         for group in sorted(groups, key=len, reverse=True):
             part = bm.copy()
             try:
@@ -409,7 +410,7 @@ def surface_split(mesh, loops,patch_items=None,prepared_graph=None,patch_factory
                 # Previously cut inputs can contain small inconsistent patches
                 # of face winding. A Boolean may otherwise keep the complement
                 # of a large body even though the new seam is closed.
-                bmesh.ops.recalc_face_normals(part,faces=list(part.faces))
+                if repair_winding:bmesh.ops.recalc_face_normals(part,faces=list(part.faces))
                 part.normal_update()
                 if sum(not e.is_manifold for e in part.edges)>source_defects:
                     broken=[e for e in part.edges if not e.is_manifold]

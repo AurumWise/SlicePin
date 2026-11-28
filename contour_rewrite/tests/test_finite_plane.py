@@ -8,7 +8,7 @@ ROOT=Path(__file__).resolve().parents[1];sys.path[:0]=[str(ROOT),str(ROOT/'tests
 import contour_tools
 from contour_tools import previews,workflow,geometry as geo,connectors,projections
 from finite_curve_fixture import letter_sha
-contour_tools.register()
+contour_tools.register();bpy.context.scene.unit_settings.system='NONE'
 
 class FinitePlane(unittest.TestCase):
     def setUp(self):

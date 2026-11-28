@@ -7,7 +7,7 @@ import contour_tools
 from contour_tools import actions,caps,geometry as geo,workflow,connectors
 from contour_tools.deform import displace,clamp_stroke
 from contour_tools.capture import replace_points
-contour_tools.register()
+contour_tools.register();bpy.context.scene.unit_settings.system='NONE'
 
 class SurfaceEdit(unittest.TestCase):
     def setUp(self):

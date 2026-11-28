@@ -10,7 +10,7 @@ ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
 import contour_tools
 from contour_tools import capture,feedback,geometry as geo,connectors
 from contour_tools.check_worker import Validator,write_mesh,read_mesh
-contour_tools.register()
+contour_tools.register();bpy.context.scene.unit_settings.system='NONE'
 
 
 class Input(unittest.TestCase):

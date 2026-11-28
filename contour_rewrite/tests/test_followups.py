@@ -8,7 +8,7 @@ import contour_tools
 from contour_tools import actions,caps,connectors,workflow,geometry as geo,pockets,projections,sections,capture
 from contour_tools.deform import displace
 from contour_tools.picking import set_region
-contour_tools.register()
+contour_tools.register();bpy.context.scene.unit_settings.system='NONE'
 
 class Followups(unittest.TestCase):
     def setUp(self):

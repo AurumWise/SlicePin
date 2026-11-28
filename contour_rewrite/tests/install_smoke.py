@@ -8,7 +8,7 @@ import zipfile
 import bpy
 
 ROOT=Path(__file__).resolve().parents[1]
-archive=ROOT.parent/'SlicePin-0.8.2-alpha.zip'
+archive=ROOT.parent/'SlicePin-0.8.3-alpha.zip'
 qa_root=(ROOT/'test_results').resolve()
 with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     repo_dir=Path(temp).resolve()
@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     bpy.ops.preferences.addon_enable(module=name)
     module=importlib.import_module(name)
     assert Path(module.__file__).resolve().parent==package
-    assert module.bl_info['version']==(0,8,2) and module.bl_info['name']=='SlicePin'
+    assert module.bl_info['version']==(0,8,3) and module.bl_info['name']=='SlicePin'
     assert hasattr(bpy.context.scene,'contour_settings')
     assert hasattr(bpy.types,'CT_PT_main')
     community=importlib.import_module(name+'.community')
@@ -38,6 +38,7 @@ with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
         finally:bpy.data.images.remove(icon_image)
     if not bpy.app.background:assert all(community.icon_id(service)>0 for service in ('YOUTUBE','BOOSTY'))
     settings=bpy.context.scene.contour_settings
+    bpy.context.scene.unit_settings.system='NONE'
     assert settings.mode=='PLANE' and settings.curve_input=='STROKE'
     assert settings.connector_enabled and settings.size_basis=='MODEL_MM'
     settings.connector_shape='CHAMFER_BOX'
@@ -250,6 +251,25 @@ with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     assert abs(sum(geometry.mesh_metrics(o.data)['volume'] for o in duplicate_parts)-8000)<.001
     assert before_duplicate==connectors.fingerprint(data,topology=True)
     assert not workflow.boolean_volume_valid('DIFFERENCE',32000,11,.000002)
+    # Physical millimetres on a metre-based scene, including a legacy pin.
+    bm=bmesh.new();bmesh.ops.create_cube(bm,size=.2)
+    data=bpy.data.meshes.new('Installed metric model');bm.to_mesh(data);bm.free()
+    metric=bpy.data.objects.new('Installed metric model',data);bpy.context.scene.collection.objects.link(metric)
+    settings.source=metric;settings.mode='PLANE';settings.cut_mode='LINE';settings.gap_mm=0
+    settings.connector_enabled=True;settings.connector_auto_size=True;settings.connector_shape='CYLINDER'
+    bpy.context.view_layer.update()
+    operation=preview.create_projected(bpy.context,settings,[Vector((-.15,0,0)),Vector((.15,0,0))],
+        Vector((0,0,-1)),Vector((1,0,0)),Vector((0,1,0)),Vector((0,0,.4)))
+    pin=operation.pins[0];old_width=pin.width_mm;old_shape=connectors.fingerprint(pin.preview.data)
+    pin.property_unset('unit_scale_hint');bpy.context.scene.unit_settings.system='METRIC'
+    connectors.sync_scene_units(bpy.context.scene)
+    assert abs(pin.width_mm-old_width*1000)<.001
+    assert connectors.fingerprint(pin.preview.data)==old_shape
+    installed_data=importlib.import_module(name+'.data')
+    assert abs(installed_data.millimeters(bpy.context.scene,.15)-.00015)<1e-10
+    metric_parts=workflow.build(bpy.context,settings)
+    assert len(metric_parts)==2 and all(geometry.mesh_metrics(o.data)['nonmanifold']==0 for o in metric_parts)
+    assert abs(sum(geometry.mesh_metrics(o.data)['volume'] for o in metric_parts)-.008)<.000008
     report={'blender':bpy.app.version_string,'archive':archive.name,'entries':names,
             'module':name,'registered':True,'native_icons_valid':True,'bytecode_excluded':True,
             'installed_plane_and_pin':True,'installed_pocket_and_insert':True,'installed_region_selection':True,
@@ -260,6 +280,7 @@ with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     report['installed_finite_curve_middle_stem_only']=True
     report['installed_finite_plane_middle_stem_and_gap']=True
     report['installed_uncut_islands_kept_in_body']=True
+    report['installed_metric_mm_and_legacy_pin_migration']=True
     report['installed_duplicate_face_recut']=True
     report['boolean_volume_guard']=True
     report['installed_two_pins']=True;report['pin_hold_keymaps']=True
@@ -269,6 +290,7 @@ with tempfile.TemporaryDirectory(prefix='contour_qa_',dir=qa_root) as temp:
     report['installed_result_recut']=True;report['sibling_preserved']=True;report['parent_plan_restored']=True
     report['author_links']={key:value[1] for key,value in community.COMMUNITY_LINKS.items()}
     bpy.ops.preferences.addon_disable(module=name)
+    assert preview.sync_units_on_load not in bpy.app.handlers.load_post
     assert not motion.KEYMAPS
     assert community._previews is None
     assert not hasattr(bpy.context.scene,'contour_settings')

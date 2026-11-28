@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 import contour_tools
 from contour_tools import actions, geometry as geo, workflow, pockets
 
-contour_tools.register()
+contour_tools.register();bpy.context.scene.unit_settings.system='NONE'
 bpy.context.scene.unit_settings.scale_length = .001
 
 

@@ -9,7 +9,7 @@ ROOT=Path(__file__).resolve().parents[1];sys.path[:0]=[str(ROOT),str(ROOT/'tests
 import contour_tools
 from contour_tools import caps,geometry as geo,connectors,feedback,volume_caps,workflow
 from curved_fixture import curved_tube
-contour_tools.register()
+contour_tools.register();bpy.context.scene.unit_settings.system='NONE'
 
 
 class SpatialCaps(unittest.TestCase):

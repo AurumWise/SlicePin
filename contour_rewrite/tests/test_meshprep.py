@@ -8,7 +8,7 @@ from mathutils import Vector
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
 import contour_tools
 from contour_tools import meshprep,geometry as geo,connectors,previews,workflow,projectedcuts
-contour_tools.register()
+contour_tools.register();bpy.context.scene.unit_settings.system='NONE'
 
 
 def cube_with_extra(kind='opposite_triangles'):

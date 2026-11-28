@@ -16,6 +16,10 @@ def attribute(mesh,name,kind,values):
     data.foreach_set(key,[c for v in values for c in v] if kind=='FLOAT_VECTOR' else values)
 
 
+def unit_matches(item,scene):
+    return bool(item.surface and abs(item.surface.get('contour_pocket_mm_scale',1.)-millimeters(scene,1.))<1e-9)
+
+
 def prepare(context,item):
     """Route once. Stored rest positions make depth edits independent of source size."""
     from .workflow import outlines_world
@@ -50,6 +54,7 @@ def prepare(context,item):
             tag_helper(obj,context.scene.contour_settings);item.surface=obj
         obj.parent=item.source;obj.matrix_parent_inverse=Matrix.Identity(4);obj.matrix_basis=Matrix.Identity(4)
         obj['contour_pocket_bottom']=True
+        obj['contour_pocket_mm_scale']=millimeters(context.scene,1.)
         obj['contour_pocket_invalid']=False
         obj['contour_pocket_clearance']=item.clearance_mm
         obj['contour_pocket_matrix']=[v for row in matrix for v in row]
@@ -85,6 +90,7 @@ def update(context,item):
 def changed(item,context,reroute=False):
     if not item.helper:return
     if not item.surface or not item.surface.get('contour_pocket_bottom'):return
+    reroute=reroute or not unit_matches(item,context.scene)
     if reroute:
         try:prepare(context,item)
         except (ValueError,RuntimeError) as error:
@@ -107,7 +113,7 @@ def frame(item):
 def draw(item):
     from .feedback import draw_geometry,triangles
     obj=item.surface
-    if (not item.show_pocket_bottom or not obj or not obj.get('contour_pocket_bottom') or obj.get('contour_pocket_invalid')
+    if (not item.show_pocket_bottom or not obj or not obj.get('contour_pocket_bottom') or obj.get('contour_pocket_invalid') or not unit_matches(item,bpy.context.scene)
         or not item.helper or item.helper.hide_get() or item.source.hide_get()):return
     matrix=world_matrix(obj);mesh=obj.data;bad=set(obj.get('contour_pocket_bad',[]))
     points=[matrix@v.co for v in mesh.vertices]
@@ -177,7 +183,7 @@ class CT_OT_pocket_bottom(Operator):
         if self.action not in {'MOVE','DRAG'}:return self.execute(context)
         self.item=active_outline(context.scene.contour_settings)
         stamp=[v for row in world_matrix(self.item.source) for v in row]
-        if (not self.item.surface or not self.item.surface.get('contour_pocket_bottom') or self.item.surface.get('contour_pocket_invalid') or
+        if (not self.item.surface or not self.item.surface.get('contour_pocket_bottom') or self.item.surface.get('contour_pocket_invalid') or not unit_matches(self.item,context.scene) or
             list(self.item.surface.get('contour_pocket_matrix',[]))!=stamp):
             if self.execute(context)!={'FINISHED'}:return {'CANCELLED'}
         self.item.show_pocket_bottom=True;self.item.source.hide_set(False);self.item.helper.hide_set(False)
@@ -239,7 +245,7 @@ class CT_GGT_pocket_bottom(GizmoGroup):
         item=active_outline(context.scene.contour_settings)
         return (not SESSIONS and context.mode=='OBJECT' and item is not None and item.enabled and
                 item.kind=='GROOVE' and item.show_pocket_bottom and item.surface is not None and
-                item.surface.get('contour_pocket_bottom') and not item.surface.get('contour_pocket_invalid') and
+                item.surface.get('contour_pocket_bottom') and not item.surface.get('contour_pocket_invalid') and unit_matches(item,context.scene) and
                 not item.source.hide_get() and not item.helper.hide_get())
 
     def setup(self,context):

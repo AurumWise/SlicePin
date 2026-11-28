@@ -2,6 +2,7 @@
 """Open stroke helpers and periodic refresh of edited curved curtains."""
 import uuid
 import bpy
+from bpy.app.handlers import persistent
 from mathutils import Matrix,Vector
 from . import geometry as geo,projections
 
@@ -158,6 +159,8 @@ def tick():
         for scene in bpy.data.scenes:
             settings=getattr(scene,'contour_settings',None)
             if not settings:continue
+            from .connectors import sync_scene_units
+            sync_scene_units(scene)
             for item in settings.outlines:
                 if item.surface and not item.surface.hide_get():
                     from .connectors import fingerprint,attach_pin_centers
@@ -182,10 +185,25 @@ def tick():
     return .4
 
 
+@persistent
+def sync_units_on_load(_dummy):
+    from .connectors import sync_scene_units
+    for scene in bpy.data.scenes:sync_scene_units(scene)
+
+
+def initial_unit_sync():
+    sync_units_on_load(None)
+    return None
+
+
 def register():
+    if sync_units_on_load not in bpy.app.handlers.load_post:bpy.app.handlers.load_post.append(sync_units_on_load)
+    if not bpy.app.timers.is_registered(initial_unit_sync):bpy.app.timers.register(initial_unit_sync,first_interval=0.)
     if not bpy.app.background and not bpy.app.timers.is_registered(tick):
         bpy.app.timers.register(tick,first_interval=.4,persistent=True)
 
 
 def unregister():
+    if bpy.app.timers.is_registered(initial_unit_sync):bpy.app.timers.unregister(initial_unit_sync)
+    if sync_units_on_load in bpy.app.handlers.load_post:bpy.app.handlers.load_post.remove(sync_units_on_load)
     if bpy.app.timers.is_registered(tick):bpy.app.timers.unregister(tick)

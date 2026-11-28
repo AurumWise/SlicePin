@@ -189,6 +189,8 @@ def boolean_difference(obj,cutter,context):
 
 
 def build(context, settings):
+    from .connectors import sync_scene_units
+    sync_scene_units(context.scene)
     source = settings.source
     from .data import source_poll
     if not source or not source_poll(None,source):
@@ -196,6 +198,11 @@ def build(context, settings):
     operations = [item for item in settings.outlines if item.enabled]
     if not operations:
         raise geo.GeometryError("Добавьте хотя бы одну обводку или плоскость")
+    from .pocketpreview import unit_matches
+    for item in operations:
+        if item.kind=='GROOVE' and item.surface and item.surface.get('contour_pocket_bottom') and not unit_matches(item,context.scene):
+            from .feedback import prepare_item
+            prepare_item(context,item)
     if any(item.surface_error for item in operations):
         raise geo.GeometryError('Есть контуры, требующие правки: отредактируйте их или отключите в списке')
     if any(item.source != source for item in operations):

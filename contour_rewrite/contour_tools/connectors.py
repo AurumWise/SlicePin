@@ -12,6 +12,40 @@ from .projections import world_matrix,source_corners
 FITTING=False
 
 
+def previous_unit_scale(pin,scene):
+    if pin.unit_scale_hint>0:return pin.unit_scale_hint
+    try:return float(pin.preview.get('contour_profile_signature','').rsplit('|',1)[-1])
+    except (ValueError,AttributeError):return millimeters(scene,1.)
+
+
+def sync_pin_units(pin,scene):
+    """Migrate dimensions, retaining the actual editable pin mesh and transform."""
+    if not pin.preview:return False
+    current=millimeters(scene,1.);previous=previous_unit_scale(pin,scene)
+    if abs(previous-current)<=max(previous,current)*1e-7:
+        pin.unit_scale_hint=current;return False
+    from . import data
+    paused=data.PLAN_LOADING;data.PLAN_LOADING=True
+    try:
+        pin.unit_scale_hint=current
+        pin.width_mm*=previous/current;pin.length_mm*=previous/current
+        pin.preview['contour_profile_signature']=f'{pin.shape}|{pin.width_mm:.9g}|{pin.length_mm:.9g}|{current:.9g}'
+    finally:data.PLAN_LOADING=paused
+    return True
+
+
+def sync_scene_units(scene):
+    settings=getattr(scene,'contour_settings',None)
+    if not settings:return
+    pins=[p for i in settings.outlines for p in i.pins]
+    pins.extend(p for plan in settings.saved_plans for i in plan.outlines for p in i.pins)
+    # Several plans can refer to the same preview. Read all old hints before
+    # updating any preview signature, so each saved property record migrates.
+    for pin in pins:
+        if not pin.unit_scale_hint:pin.unit_scale_hint=previous_unit_scale(pin,scene)
+    for pin in pins:sync_pin_units(pin,scene)
+
+
 def attach_pin_centers(context,item):
     """Translate pin origins onto the edited contact, retaining R/S and XY placement."""
     surface=item.surface
@@ -85,6 +119,7 @@ def untouched(pin):
 
 def fit_pin(context,item,pin,force=False):
     global FITTING
+    sync_pin_units(pin,context.scene)
     if not force and (not pin.auto_size or not untouched(pin)):return
     stamp=fit_stamp(context,item,pin.size_preset)
     if not force and pin.preview.get('contour_fit_stamp')==stamp:return
@@ -153,6 +188,7 @@ def pin_mesh(shape,width,length,side='A'):
 def refresh_pin(pin,scene):
     obj=pin.preview
     if not obj:return
+    sync_pin_units(pin,scene)
     signature=f'{pin.shape}|{pin.width_mm:.9g}|{pin.length_mm:.9g}|{millimeters(scene,1):.9g}'
     if obj.get('contour_profile_signature')!=signature:
         old=obj.data
@@ -192,6 +228,7 @@ def _add_pin(context,settings,item):
     pin=item.pins.add()
     item.pins_initialized=True
     pin.uid=uuid.uuid4().hex
+    pin.unit_scale_hint=millimeters(context.scene,1.)
     pin.enabled=settings.connector_enabled
     pin.shape,pin.width_mm,pin.length_mm=settings.connector_shape,settings.connector_width_mm,settings.connector_length_mm
     pin.clearance_mm,pin.side=settings.connector_clearance_mm,settings.connector_side
@@ -266,6 +303,7 @@ def align_initial_pin(pin,bodies):
 
 
 def socket_mesh(pin,scene,depsgraph):
+    sync_pin_units(pin,scene)
     obj=pin.preview
     mesh=geo.snapshot(obj,depsgraph)
     matrix=world_matrix(obj)

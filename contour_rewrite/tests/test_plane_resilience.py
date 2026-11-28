@@ -8,7 +8,7 @@ ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
 sys.path.insert(0,str(ROOT/'tests'))
 import contour_tools
 from contour_tools import previews,workflow,geometry as geo,connectors
-contour_tools.register()
+contour_tools.register();bpy.context.scene.unit_settings.system='NONE'
 
 def cube(size=20,offset=(0,0,0)):
     bm=bmesh.new();bmesh.ops.create_cube(bm,size=size)

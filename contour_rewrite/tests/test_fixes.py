@@ -7,7 +7,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 import contour_tools
 from contour_tools import actions,workflow,geometry as geo,previews,anchors,connectors
-contour_tools.register()
+contour_tools.register();bpy.context.scene.unit_settings.system='NONE'
 
 def source(size=20,offset=(0,0,0)):
     bm=bmesh.new();bmesh.ops.create_cube(bm,size=size)

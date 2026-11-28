@@ -130,6 +130,7 @@ class CT_Point(PropertyGroup):
 
 class CT_Pin(PropertyGroup):
     uid: StringProperty()
+    unit_scale_hint: FloatProperty(default=0,min=0,options={'HIDDEN'})
     enabled: BoolProperty(name="Добавить шип", default=True, update=pin_changed)
     shape: EnumProperty(name="Форма", items=[('CYLINDER',"Цилиндр",""),('BOX',"Квадрат",""),
                                             ('HEX',"Шестигранник",""),
@@ -215,7 +216,7 @@ class CT_Settings(PropertyGroup):
     cut_mode: EnumProperty(name='Способ реза',items=CUT_MODES,get=get_cut_mode,set=set_cut_mode)
     curve_input: EnumProperty(name="Кривая",items=[('STROKE',"Штрих","Провести мышью от края до края"),
                                                   ('POINTS',"Точки","Точки в проекции камеры; Enter завершает")])
-    size_basis: EnumProperty(name="Размеры модели",items=[('MODEL_MM',"Координаты в мм","Для моделей из STL"),
+    size_basis: EnumProperty(name="Размеры модели",items=[('MODEL_MM',"Автоматически","Учитывать единицы сцены; без единиц считать координаты миллиметрами"),
                                                          ('SCENE',"Единицы сцены","Учитывать Unit Scale Blender")],update=units_changed)
     connector_enabled: BoolProperty(name="Добавлять шипы",default=True)
     connector_auto_size: BoolProperty(name='Размер по геометрии',default=True)
@@ -250,7 +251,7 @@ def active_outline(settings):
 def millimeters(scene, value):
     # Blender's internal length is a metre at unit scale 1, even with units NONE.
     settings = getattr(scene,'contour_settings',None)
-    if settings and settings.size_basis == 'MODEL_MM':
+    if settings and settings.size_basis == 'MODEL_MM' and scene.unit_settings.system=='NONE':
         return value
     return value / (1000 * max(scene.unit_settings.scale_length, 1e-12))
 

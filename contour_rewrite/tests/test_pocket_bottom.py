@@ -6,7 +6,7 @@ from mathutils import Vector,Matrix
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
 import contour_tools
 from contour_tools import actions,workflow,pockets,pocketpreview as preview,feedback,geometry as geo,plans
-contour_tools.register()
+contour_tools.register();bpy.context.scene.unit_settings.system='NONE'
 
 class PocketBottom(unittest.TestCase):
     def setUp(self):
