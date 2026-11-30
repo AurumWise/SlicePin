@@ -70,6 +70,13 @@ class CT_PT_main(Panel):
 
     def draw(self,context):
         layout=self.layout;settings=context.scene.contour_settings
+        from .progress import visible
+        operation=visible()
+        if operation:
+            title,percent,stage=operation
+            layout.progress(factor=percent/100,type='BAR',text=f'{title} · {percent}%')
+            layout.label(text=stage)
+            return
         from .actions import SESSIONS
         if SESSIONS:
             session=next(iter(SESSIONS))
@@ -107,6 +114,9 @@ class CT_PT_main(Panel):
                     else:message(box,'Зажмите ЛКМ, проведите штрих и отпустите')
                 else:
                     box.label(text=('Правка' if getattr(session,'editing',False) else 'Рисование')+f' · контур {len(session.completed)+1}/{session.total}',icon='GREASEPENCIL')
+                    modes=box.row(align=True)
+                    for kind,label in (('SURFACE','Обводка'),('GROOVE','Паз')):
+                        modes.operator('contour.capture_command',text=label,depress=session.mode==kind).command='SET_'+kind
                     message(box,'Ctrl + ЛКМ: двигать поставленную точку')
                 layout.operator('contour.capture_command',text='Готово · закончить штрих' if projected else 'Готово · замкнуть контур',icon='CHECKMARK').command='FINISH'
                 layout.operator('contour.capture_command',text='Отменить',icon='CANCEL').command='CANCEL'
@@ -114,6 +124,9 @@ class CT_PT_main(Panel):
                 if getattr(session,'click_warning',''):message(layout,session.click_warning,icon='INFO')
                 if live and live.loops:
                     if getattr(session,'finish_requested',False):message(layout,'Проверяю стык перед завершением…',icon='TIME')
+                    if live.pending:
+                        percent,stage=live.progress
+                        layout.progress(factor=percent/100,type='BAR',text=f'{stage} · {percent}%')
                     if live.error:
                         warning=layout.box();warning.alert=True
                         connected=getattr(live,'reason','')=='CONNECTED'
@@ -168,12 +181,19 @@ class CT_PT_contours(Stage,Panel):
             row.operator('contour.edit_outline',text='Редактировать',icon='EDITMODE_HLT')
             row.operator('contour.remove_outline',text='',icon='REMOVE')
             item=active_outline(s)
+            if item and item.kind in {'SURFACE','GROOVE'}:
+                layout.operator('contour.convert_outline',
+                                text='Преобразовать в обводку' if item.kind=='GROOVE' else 'Преобразовать в паз',
+                                icon='ARROW_LEFTRIGHT')
             if item and item.surface_error:
                 box=layout.box();box.alert=True
                 box.label(text='Требует правки',icon='ERROR')
                 message(box,item.surface_error)
                 message(box,'Красным показано место, которое требует правки.')
-                message(box,'Контур сохранён. Измените точки или отключите его галочкой.')
+                if item.kind=='SURFACE':
+                    message(box,'«Построить результат» повторит проверку сохранённой обводки.')
+                else:
+                    message(box,'Контур сохранён. Измените точки или отключите его галочкой.')
         else:
             message(layout,'Проведите штрих через модель' if s.mode in {'PLANE','CURVE'} else 'ЛКМ: точки · Enter: замкнуть',icon='INFO')
 

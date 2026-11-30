@@ -93,7 +93,8 @@ class Input(unittest.TestCase):
         self.live.close();self.assertFalse(directory.exists())
     def test_09_old_worker_result_cannot_approve_new_points(self):
         live=feedback.LivePreview(self.mesh);live.update([self.good]);old=live.revision
-        live.worker=NS(submit=Mock(),poll=Mock(return_value={'revision':old,'checked':True,'error':'','surface':[],'red':[],'edges':[]}))
+        live.worker=NS(submit=Mock(),poll_progress=Mock(return_value=None),
+                       poll=Mock(return_value={'revision':old,'checked':True,'error':'','surface':[],'red':[],'edges':[]}))
         live.update([self.bad]);live.validate(immediate=True)
         self.assertFalse(live.checked);self.assertTrue(live.pending);self.assertTrue(live.error)
     def test_10_finish_waits_for_current_check_and_keeps_points_on_seam_error(self):

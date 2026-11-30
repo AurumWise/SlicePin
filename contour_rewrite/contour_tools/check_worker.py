@@ -51,6 +51,7 @@ class Validator:
         self.base=Path(bpy.app.tempdir or tempfile.gettempdir()).resolve()
         self.directory=Path(tempfile.mkdtemp(prefix='slicepin-check-',dir=self.base)).resolve()
         self.process=None;self.log=None;self.last_response=None
+        self.last_progress=None
         try:write_mesh(mesh,self.directory/'source.bin')
         except Exception:
             self.close();raise
@@ -85,6 +86,19 @@ class Validator:
             raise RuntimeError('Фоновая проверка завершилась. Enter — проверить стык при завершении.')
         return None
 
+    def poll_progress(self,revision):
+        path=self.directory/'progress.json'
+        try:
+            stamp=path.stat().st_mtime_ns
+            if stamp==self.last_progress:
+                return None
+            payload=json.loads(path.read_text(encoding='utf-8'))
+        except OSError:
+            return None
+        self.last_progress=stamp
+        if payload['revision']==revision:
+            return payload['percent'],payload['label']
+
     def close(self):
         if self.process and self.process.poll() is None:
             self.process.terminate()
@@ -107,6 +121,7 @@ def main(directory):
     from mathutils import Vector
     feedback=sys.modules[spec.name+'.feedback']
     spatial=importlib.import_module(spec.name+'.volume_caps')
+    progress=importlib.import_module(spec.name+'.progress')
     mesh=read_mesh(directory/'source.bin');preview=None;last_revision=None;last_activity=time.monotonic()
     while time.monotonic()-last_activity<90:
         path=directory/'request.json'
@@ -114,35 +129,60 @@ def main(directory):
         request=json.loads(path.read_text(encoding='utf-8'))
         if request['revision']==last_revision:time.sleep(.03);continue
         last_revision=request['revision'];last_activity=time.monotonic()
+        seed=Vector(request['seed']) if request['seed'] is not None else None
         if preview is None:
-            preview=feedback.LivePreview(mesh,request['mode'],request['smoothing'],request['kind'],
-                                         seed=Vector(request['seed']) if request['seed'] is not None else None)
+            preview=feedback.LivePreview(mesh,request['mode'],request['smoothing'],request['kind'],seed=seed)
+        elif (preview.kind,preview.mode,preview.smoothing,preview.seed)!=(request['kind'],request['mode'],request['smoothing'],seed):
+            preview.kind,preview.mode,preview.smoothing,preview.seed=request['kind'],request['mode'],request['smoothing'],seed
+            preview.signature=None
         preview.update([[Vector(p) for p in loop] for loop in request['loops']])
         def cancelled():
             try:return json.loads(path.read_text(encoding='utf-8'))['revision']!=last_revision
             except OSError:return True
         spatial.CANCEL_TEST=cancelled
-        try:preview.validate(force=True)
+        multiple=request['kind']=='SURFACE' and len(preview.loops)>1
+        reported=[0,'',0.]
+        def publish(percent,label):
+            value=max(reported[0],min(99,int(percent)))
+            now=time.monotonic()
+            if label==reported[1] and (value==reported[0] or now-reported[2]<.12):
+                return
+            reported[:]=[value,label,now]
+            try:
+                atomic_json(directory/'progress.json',{'revision':last_revision,'percent':value,'label':label})
+            except OSError:
+                pass
+        try:
+            with progress.use(publish), progress.span(0,65 if multiple else 99):
+                preview.validate(force=True)
         except InterruptedError:last_activity=time.monotonic();continue
         # A multi-contour finish prepares each contact separately. Verify that
         # path too, rather than giving approval only to the jointly refined rim.
-        if preview.checked and request['kind']=='SURFACE' and len(preview.loops)>1:
+        if preview.checked and multiple:
             from_module=sys.modules[spec.name+'.geometry'];caps=sys.modules[spec.name+'.caps']
-            aborted=False
-            for loop in preview.loops:
+            aborted=False;individual=[]
+            for index,loop in enumerate(preview.loops):
                 bm=None
                 try:
+                    start=65+32*index/len(preview.loops)
+                    end=65+32*(index+1)/len(preview.loops)
+                    publish(start,f'Проверка контура {index+1}/{len(preview.loops)}')
                     bm,routes,groups=from_module.surface_graph(mesh,[loop],require_split=False,
-                                                          smoothing=[request['smoothing']],modes=[request['mode']])
-                    caps.for_graph(mesh,bm,routes[0],groups)
+                                                          smoothing=[request['smoothing']],modes=[request['mode']],
+                                                          prepared_skin=preview.prepared_skin if request['mode']=='LINE' else None)
+                    with progress.use(publish), progress.span(start,end):
+                        individual.append(caps.for_graph(mesh,bm,routes[0],groups))
                 except InterruptedError:aborted=True;break
                 except (ValueError,RuntimeError) as error:preview.failure(error,loop);break
                 finally:
                     if bm is not None:bm.free()
             if aborted:last_activity=time.monotonic();continue
+            if preview.checked:preview.patches=individual
         if cancelled():last_activity=time.monotonic();continue
+        if preview.checked:publish(98,'Передача стыка')
         atomic_json(directory/'response.json',{'revision':last_revision,'checked':preview.checked,'error':preview.error,'reason':preview.reason,
-                                              'surface':[[list(p) for p in tri] for tri in preview.surface],
+                                              'patches':[[[list(p) for p in patch[0]],patch[1],patch[2]] for patch in preview.patches] if preview.checked else [],
+                                              'surface':[] if preview.checked and preview.patches else [[list(p) for p in tri] for tri in preview.surface],
                                               'red':[[list(p) for p in tri] for tri in preview.red],
                                               'edges':[[list(p) for p in edge] for edge in preview.edges]})
         last_activity=time.monotonic()

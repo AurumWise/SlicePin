@@ -190,6 +190,7 @@ def boolean_difference(obj,cutter,context):
 
 def build(context, settings):
     from .connectors import sync_scene_units
+    from . import progress
     sync_scene_units(context.scene)
     source = settings.source
     from .data import source_poll
@@ -203,10 +204,27 @@ def build(context, settings):
         if item.kind=='GROOVE' and item.surface and item.surface.get('contour_pocket_bottom') and not unit_matches(item,context.scene):
             from .feedback import prepare_item
             prepare_item(context,item)
-    if any(item.surface_error for item in operations):
+    if any(item.kind!='SURFACE' and item.surface_error for item in operations):
         raise geo.GeometryError('Есть контуры, требующие правки: отредактируйте их или отключите в списке')
     if any(item.source != source for item in operations):
         raise geo.GeometryError("В списке есть обводки другой модели; отключите их")
+    surface = [item for item in operations if item.kind == 'SURFACE']
+    retry = [item for item in surface if item.surface_error]
+    pins = sum(len([pin for pin in item.pins if pin.enabled]) or
+               int(not item.pins and not item.pins_initialized and settings.connector_enabled)
+               for item in operations if item.kind != 'GROOVE')
+    total = 2 + bool(surface) + len(operations) - len(surface) + len(retry) + 3 * pins
+    step = 0
+
+    def stage(label):
+        nonlocal step
+        start = 98 * step / total
+        step += 1
+        end = 98 * min(step,total) / total
+        progress.report(start,label)
+        return progress.span(start,end)
+
+    stage('Подготовка исходной модели')
     token = owner(settings)
     helper_objects=[obj for item in operations for obj in
                     [item.helper,item.surface,item.pocket_marker]+[p.preview for p in item.pins] if obj]
@@ -232,16 +250,21 @@ def build(context, settings):
         source.hide_set(False)
         context.view_layer.update()
         from . import connectors,projections
+        if retry:
+            from .caps import prepare
+            for item in retry:
+                with stage(item.name + ': повторная проверка стыка'):
+                    prepare(context,item)
         for item in operations:
             if item.kind!='GROOVE' and not item.pins and not item.pins_initialized:
                 connectors.add_pin(context,settings,item)
         reference = adopt(geo.snapshot(source, context.evaluated_depsgraph_get()))
         meshes = [reference]
-        surface = [item for item in operations if item.kind == 'SURFACE']
         routes = []
         if surface:
             try:
-                meshes, routes = geo.surface_split(reference, [outlines_world(item) for item in surface],surface)
+                with stage('Разделение по обводкам'):
+                    meshes, routes = geo.surface_split(reference, [outlines_world(item) for item in surface],surface)
             except geo.GeometryError as error:
                 index=getattr(error,'outline_index',None)
                 if index is None:
@@ -254,6 +277,7 @@ def build(context, settings):
             for mesh in meshes:
                 adopt(mesh)
         for operation in (item for item in operations if item.kind == 'PLANE'):
+            stage(operation.name + ': разрез плоскостью')
             helper = operation.helper
             if not helper:
                 raise geo.GeometryError(f"{operation.name}: плоскость удалена")
@@ -263,10 +287,12 @@ def build(context, settings):
             next_meshes, changed = [], False
             for mesh in meshes:
                 if projections.finite_plane(operation):
-                    parts=finite_plane_parts(mesh,operation,source,context,millimeters(context.scene,settings.gap_mm))
+                    with progress.use(None):
+                        parts=finite_plane_parts(mesh,operation,source,context,millimeters(context.scene,settings.gap_mm))
                 elif effective_cut_mode(operation)=='POLYGONS':
                     from .polygoncuts import split
-                    parts=split(mesh,operation,source)
+                    with progress.use(None):
+                        parts=split(mesh,operation,source)
                 else:parts = geo.plane_split(mesh, origin, normal, millimeters(context.scene, settings.gap_mm))
                 if parts:
                     next_meshes.extend(adopt(part) for part in parts)
@@ -277,10 +303,12 @@ def build(context, settings):
                 raise geo.GeometryError(f"{operation.name}: плоскость не пересекает детали")
             meshes = next_meshes
         for operation in (item for item in operations if item.kind=='CURVE'):
+            stage(operation.name + ': разрез кривой')
             from .projectedcuts import split
             next_meshes=[];changed=False
             for mesh in meshes:
-                parts=split(mesh,operation,source,polygons=effective_cut_mode(operation)=='POLYGONS')
+                with progress.use(None):
+                    parts=split(mesh,operation,source,polygons=effective_cut_mode(operation)=='POLYGONS')
                 if parts:
                     next_meshes.extend(adopt(part) for part in parts);changed=True
                 else:next_meshes.append(mesh)
@@ -289,8 +317,10 @@ def build(context, settings):
         bodies = [link(mesh) for mesh in meshes]
         inserts = []
         for operation in (item for item in operations if item.kind == 'GROOVE'):
+            groove_progress=stage(operation.name + ': построение паза')
             from . import pockets
-            insert, volume = pockets.volumes(reference, outlines_world(operation),
+            with groove_progress, progress.span(0,65):
+                insert, volume = pockets.volumes(reference, outlines_world(operation),
                                             millimeters(context.scene, operation.depth_mm),
                                             millimeters(context.scene, operation.clearance_mm),
                                             millimeters(context.scene, operation.bottom_gap_mm),
@@ -324,6 +354,7 @@ def build(context, settings):
             for pin in operation.pins:
                 if not pin.enabled:continue
                 if not pin.preview:raise geo.GeometryError(operation.name+': удалён предпросмотр шипа')
+                stage(operation.name + ': подготовка шипа')
                 pin.preview.hide_set(False)
                 connectors.fit_pin(context,operation,pin)
                 connectors.attach_pin_centers(context,operation)
@@ -335,10 +366,13 @@ def build(context, settings):
                 pin_volume=adopt(geo.snapshot(pin.preview,context.evaluated_depsgraph_get()))
                 socket_volume=adopt(connectors.socket_mesh(pin,context.scene,context.evaluated_depsgraph_get()))
                 tool=link(pin_volume)
+                stage(operation.name + ': соединение шипа с деталью')
                 owner_body.data=adopt(boolean_result(owner_body,tool,context,'UNION'))
                 tool.data=socket_volume
+                stage(operation.name + ': построение ответного отверстия')
                 socket_body.data=adopt(boolean_result(socket_body,tool,context,'DIFFERENCE'))
                 bpy.data.objects.remove(tool,do_unlink=True);objects.remove(tool)
+        progress.report(98,'Сохранение готовых деталей')
         bodies.extend(inserts)
         # Work is complete: the previous successful result is replaced only now.
         previous_collections = [c for c in bpy.data.collections if c != collection

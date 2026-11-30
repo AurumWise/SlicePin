@@ -42,8 +42,11 @@ class CT_OT_visibility(Operator):
         for item in context.scene.contour_settings.outlines:
             if item.uid == self.uid and item.helper:
                 hidden=not item.helper.hide_get()
-                for obj in [item.helper,item.surface,item.pocket_marker,item.diagnostic]+[p.preview for p in item.pins]:
+                for obj in [item.helper,item.surface,item.pocket_marker,item.diagnostic]:
                     if obj:obj.hide_set(hidden)
+                for pin in item.pins:
+                    if pin.preview:
+                        pin.preview.hide_set(hidden or item.kind=='GROOVE' or not pin.enabled)
         return {'FINISHED'}
 
 
@@ -200,6 +203,80 @@ class CT_OT_capture_command(Operator):
         return {'FINISHED'}
 
 
+def change_outline_kind(context, item, kind):
+    """Change the operation on the existing spline and discard its old preview."""
+    settings = context.scene.contour_settings
+    settings.mode = kind
+    settings.surface_cut_mode = item.surface_cut_mode
+    if item.kind == kind:
+        return
+    previous = 'Паз' if item.kind == 'GROOVE' else 'Обводка'
+    label = 'Паз' if kind == 'GROOVE' else 'Обводка'
+    for name in ('surface', 'pocket_marker', 'diagnostic'):
+        obj = getattr(item, name)
+        if obj:
+            setattr(item, name, None)
+            workflow.remove_object(obj)
+    item.kind = kind
+    if item.name.startswith(previous + ' '):
+        item.name = label + item.name[len(previous):]
+        item.helper.name = item.name
+    item.surface_error = ''
+    if 'contour_routed_points' in item.helper:
+        del item.helper['contour_routed_points']
+    item.helper.hide_set(False)
+    for body in workflow.results(settings):
+        body.hide_set(True)
+    item.source.hide_set(False)
+    if kind == 'SURFACE' and not item.pins_initialized:
+        from .connectors import add_pin
+        try:
+            add_pin(context, settings, item)
+        except (ValueError, RuntimeError):
+            # Pin placement is optional. It can be added manually after conversion.
+            item.pins_initialized = True
+    for pin in item.pins:
+        if pin.preview:
+            pin.preview.hide_set(kind == 'GROOVE' or not pin.enabled)
+
+
+class CT_OT_convert_outline(Operator):
+    bl_idname = 'contour.convert_outline'
+    bl_label = 'Изменить тип контура'
+    bl_description = 'Использовать те же точки для паза или обводки'
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        settings = context.scene.contour_settings
+        item = active_outline(settings)
+        return (context.mode == 'OBJECT' and not SESSIONS and item is not None
+                and item.kind in {'SURFACE', 'GROOVE'} and item.helper and item.source == settings.source)
+
+    def execute(self, context):
+        from .feedback import prepare_item
+        from . import progress
+
+        settings = context.scene.contour_settings
+        item = active_outline(settings)
+        kind = 'SURFACE' if item.kind == 'GROOVE' else 'GROOVE'
+        try:
+            with progress.display(context, 'Формирование стыка' if kind == 'SURFACE' else 'Подготовка паза'):
+                progress.report(3, 'Смена типа контура')
+                change_outline_kind(context, item, kind)
+                progress.report(12, 'Подготовка модели')
+                with progress.span(12, 97):
+                    prepare_item(context, item)
+                if item.surface_error:
+                    raise geo.GeometryError(item.surface_error)
+        except (ValueError, RuntimeError) as error:
+            settings.status = str(error)
+            self.report({'WARNING'}, str(error))
+        else:
+            settings.status = item.name + ': тип изменён, точки сохранены'
+        return {'FINISHED'}
+
+
 class CT_OT_edit(Operator):
     bl_idname, bl_label, bl_options = "contour.edit_outline", "Редактировать контур", {'REGISTER', 'UNDO'}
 
@@ -316,14 +393,16 @@ class CT_OT_build(Operator):
     def poll(cls, context):
         settings=context.scene.contour_settings
         return (context.mode == 'OBJECT' and settings.source is not None and not SESSIONS
-                and not any(i.enabled and i.surface_error for i in settings.outlines))
+                and not any(i.enabled and i.kind != 'SURFACE' and i.surface_error for i in settings.outlines))
 
     def execute(self, context):
         settings = context.scene.contour_settings
         window=context.window
         if window:window.cursor_modal_set('WAIT')
         try:
-            workflow.build(context, settings)
+            from . import progress
+            with progress.display(context, 'Построение результата'):
+                workflow.build(context, settings)
         except Exception as error:
             settings.status = str(error)
             self.report({'ERROR'}, str(error))
@@ -375,6 +454,8 @@ class CT_OT_export_options(Operator):
         layout.label(text='Скрытые модели тоже экспортируются')
         layout.label(text=f'Моделей: {len(models(settings.export_collection))} · каждая в отдельный файл')
         layout.row(align=True).prop(context.scene.contour_settings,'export_format',expand=True)
+        layout.prop(settings,'export_scale_factor',text='Масштаб всех моделей')
+        layout.label(text='1 — исходный · 0.5 — вдвое меньше · 2 — вдвое больше')
         layout.label(text='Далее — выбор папки',icon='FILE_FOLDER')
 
     def execute(self,context):
@@ -406,6 +487,7 @@ class CT_OT_export(Operator):
         self.layout.label(text=f'Все модели: {len(models(s.export_collection))}')
         self.layout.label(text='Включая вложенные и скрытые')
         self.layout.row(align=True).prop(s,'export_format',expand=True)
+        self.layout.prop(s,'export_scale_factor',text='Масштаб всех моделей')
 
     def execute(self, context):
         from .exporting import models,write
@@ -452,7 +534,7 @@ class CT_OT_community(Operator):
         return bpy.ops.wm.url_open(url=COMMUNITY_LINKS[self.service][1])
 
 
-CLASSES = (CT_OT_tool, CT_OT_visibility, CT_OT_target, CT_OT_plane, CT_OT_draw, CT_OT_capture_command, CT_OT_surface, CT_OT_pick_region, CT_OT_pocket_bottom, CT_GGT_pocket_bottom, CT_OT_edit, CT_OT_finish_edit, CT_OT_pin, CT_OT_pin_hold, CT_OT_remove,
+CLASSES = (CT_OT_tool, CT_OT_visibility, CT_OT_target, CT_OT_plane, CT_OT_draw, CT_OT_capture_command, CT_OT_surface, CT_OT_pick_region, CT_OT_pocket_bottom, CT_GGT_pocket_bottom, CT_OT_edit, CT_OT_convert_outline, CT_OT_finish_edit, CT_OT_pin, CT_OT_pin_hold, CT_OT_remove,
            CT_OT_build, CT_OT_inserts, CT_OT_source, CT_OT_export_options, CT_OT_export, CT_OT_community)
 
 

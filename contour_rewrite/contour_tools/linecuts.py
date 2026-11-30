@@ -18,6 +18,7 @@ class EmbeddedSkin:
     def __init__(self,bm,scale):
         from .meshprep import triangulate_skin
         self.preparation=triangulate_skin(bm)
+        self.scale=scale;self.source_defects=sum(not e.is_manifold for e in bm.edges)
         bm.verts.ensure_lookup_table();bm.verts.index_update()
         self.coords=[v.co.copy() for v in bm.verts]
         self.triangles=[tuple(v.index for v in f.verts) for f in bm.faces]
@@ -33,6 +34,22 @@ class EmbeddedSkin:
         self.original_count=len(self.coords)
         self.edge_nodes=defaultdict(list);self.interior_nodes=defaultdict(list)
         self.support={};self.constraints=defaultdict(set)
+
+    @classmethod
+    def from_mesh(cls,mesh,scale):
+        bm=bmesh.new()
+        try:
+            bm.from_mesh(mesh)
+            return cls(bm,scale)
+        finally:bm.free()
+
+    def fresh(self):
+        """Reuse immutable source topology, never intersections of an old stroke."""
+        skin=object.__new__(type(self));skin.__dict__=self.__dict__.copy()
+        skin.coords=list(self.coords[:self.original_count])
+        skin.edge_nodes=defaultdict(list);skin.interior_nodes=defaultdict(list)
+        skin.support={};skin.constraints=defaultdict(set)
+        return skin
 
     def edge_node(self,a,b,t):
         if a>b:a,b,t=b,a,1-t
@@ -130,8 +147,10 @@ class EmbeddedSkin:
         return route
 
     def triangulate(self,used):
+        from .volume_caps import check_cancel
         output=[];styles=[]
         for face,tri in enumerate(self.triangles):
+            if not face%4096:check_cancel()
             boundary=[]
             for a,b in zip(tri,tri[1:]+tri[:1]):
                 edge=tuple(sorted((a,b)))
@@ -162,6 +181,14 @@ class EmbeddedSkin:
                     else:replacement.append(f)
                 faces=replacement
             for f in faces:
+                # Edge intersections are stored in float mesh coordinates.
+                # Rounding can make a point on a shared edge look slightly
+                # off that edge in each adjacent face's CDT chart. Such a
+                # triangle has zero area in the source topology; both charts
+                # may emit it, creating a duplicate face and a false seam.
+                if any(all(n in (u,w) or self.support.get(n)==tuple(sorted((u,w))) for n in f)
+                       for u,w in zip(tri,tri[1:]+tri[:1])):
+                    continue
                 a,b,c=(self.coords[i] for i in f)
                 if (b-a).cross(c-a).length<=self.eps*max((b-a).length,(c-a).length,(c-b).length):continue
                 output.append(f if (b-a).cross(c-a).dot(normal)>0 else tuple(reversed(f)))
@@ -169,7 +196,8 @@ class EmbeddedSkin:
         return output,styles
 
 
-def surface_graph(mesh,loops,require_split,smoothing,modes):
+def surface_graph(mesh,loops,require_split,smoothing,modes,prepared_skin=None):
+    from . import progress
     polygon_indices=[i for i,mode in enumerate(modes) if mode!='LINE']
     bm=None;result=None
     try:
@@ -178,9 +206,12 @@ def surface_graph(mesh,loops,require_split,smoothing,modes):
                                                [smoothing[i] for i in polygon_indices] if smoothing else None)
             bm.verts.ensure_lookup_table()
             old_refs=[[bm.verts[i] for i in route] for route in old_routes]
-        else:
+        elif prepared_skin is None:
             bm=bmesh.new();bm.from_mesh(mesh);old_routes=[];old_refs=[]
-        scale=geo.extent(mesh);skin=EmbeddedSkin(bm,scale)
+        else:old_routes=[];old_refs=[]
+        scale=prepared_skin.scale if prepared_skin is not None and not polygon_indices else geo.extent(mesh)
+        skin=prepared_skin.fresh() if prepared_skin is not None and not polygon_indices else EmbeddedSkin(bm,scale)
+        progress.report(30,'Трассировка контура')
         if any(not v.is_valid for route in old_refs for v in route):
             raise geo.GeometryError('Граница проходит по повторяющемуся участку оболочки; уточните контур')
         old_routes=[[v.index for v in route] for route in old_refs]
@@ -198,6 +229,7 @@ def surface_graph(mesh,loops,require_split,smoothing,modes):
                 raise geo.GeometryError('Обводки касаются друг друга; раздвиньте границы',
                                         segments=[(skin.coords[a],skin.coords[b]) for a,b in zip(route,route[1:]+route[:1]) if a in bad or b in bad])
             routes[i]=route;used.update(route)
+        progress.report(55,'Встраивание контура в сетку')
         triangles,styles=skin.triangulate(used)
         result=bmesh.new()
         needed=sorted({n for tri in triangles for n in tri});refs={n:result.verts.new(skin.coords[n]) for n in needed}
@@ -205,7 +237,7 @@ def surface_graph(mesh,loops,require_split,smoothing,modes):
             f=result.faces.new([refs[n] for n in tri]);f.material_index=material;f.smooth=smooth
         result.verts.index_update();result.edges.index_update();result.faces.index_update()
         result.verts.ensure_lookup_table();result.edges.ensure_lookup_table();result.faces.ensure_lookup_table()
-        if sum(not e.is_manifold for e in result.edges)>sum(not e.is_manifold for e in bm.edges):
+        if sum(not e.is_manifold for e in result.edges)>skin.source_defects:
             broken=[e for e in result.edges if not e.is_manifold]
             raise geo.GeometryError('Не удалось состыковать границу по линии; немного измените узлы',
                                     segments=[[v.co for v in e.verts] for e in broken],
@@ -219,6 +251,7 @@ def surface_graph(mesh,loops,require_split,smoothing,modes):
                     raise geo.GeometryError('Не удалось соединить границу по линии; немного измените узлы',
                                             segments=[(result.verts[a].co,result.verts[b].co)])
                 barriers.add(edge.index)
+        progress.report(82,'Поиск отдельных частей')
         groups=geo.face_groups(result,barriers)
         if require_split and len(groups)<=len(geo.face_groups(result,set())):
             raise geo.connected_outline_error(result,routes,barriers)

@@ -71,10 +71,10 @@ def clear(item):
         remove_object(item.diagnostic);item.diagnostic=None
 
 
-def prepare_item(context,item):
+def prepare_item(context,item,verified=None):
     if item.kind=='SURFACE':
         from .caps import prepare
-        return prepare(context,item)
+        return prepare(context,item,verified=verified)
     if item.kind!='GROOVE':return
     from .pocketpreview import prepare
     try:return prepare(context,item)
@@ -162,9 +162,12 @@ class LivePreview:
         self.mesh=mesh;self.tree=tree or geo.mesh_bvh(mesh);self.mode=mode;self.smoothing=smoothing
         self.kind=kind;self.seed=seed
         self.scale=geo.extent(mesh);self.signature=None;self.loops=[]
+        from .connectors import fingerprint
+        self.mesh_digest=fingerprint(mesh,topology=True);self.patches=[];self.prepared_skin=None
         self.surface=[];self.red=[];self.edges=[];self.error='';self.reason='';self.checked=False
         self.changed=0.;self.duration=0.;self.pending=False;self.draft_cache={}
         self.revision=0;self.submitted=-1;self.worker=None;self.async_failed=False
+        self.progress=(0,'Подготовка')
         self.message='Поставьте три точки для предпросмотра стыка'
 
     def touch(self):
@@ -184,24 +187,35 @@ class LivePreview:
     def poll_async(self,immediate=False):
         if not self.pending:return False
         try:
-            if self.submitted!=self.revision and (immediate or perf_counter()-self.changed>=.12):
+            if self.submitted!=self.revision:
+                if not immediate and perf_counter()-self.changed<.12:
+                    return False
                 self.worker.submit(self.revision,self.loops,self.mode,self.smoothing,self.kind,self.seed)
                 self.submitted=self.revision
+            stage=self.worker.poll_progress(self.revision)
+            changed=stage is not None and stage!=self.progress
+            if changed:self.progress=stage
             result=self.worker.poll(self.revision)
             if result and result['revision']==self.revision:
+                self.patches=[([Vector(p) for p in patch[0]],[tuple(f) for f in patch[1]],patch[2])
+                              for patch in result.get('patches',[])]
                 self.surface=[tuple(Vector(p) for p in tri) for tri in result['surface']]
+                if self.patches and not self.surface:
+                    self.surface=[tri for patch in self.patches for tri in patch_triangles(patch)]
                 self.red=[tuple(Vector(p) for p in tri) for tri in result['red']]
                 self.edges=[tuple(Vector(p) for p in edge) for edge in result['edges']]
                 self.checked=result['checked'];self.error=result['error'];self.reason=result.get('reason','');self.pending=False
+                if self.checked:self.progress=(100,'Проверено')
                 self.message=self.error or 'Граница и стык проверены'
                 return True
         except (OSError,ValueError,RuntimeError) as error:
             self.close();self.async_failed=True;self.pending=False;self.checked=False
             self.message='Фоновая проверка недоступна. Enter — проверить при завершении.'
             return True
-        return False
+        return changed
 
     def failure(self,error,fallback=()):
+        self.patches=[]
         self.error=str(error);self.checked=False;self.message=self.error
         self.reason=getattr(error,'reason','')
         self.red,self.edges=issue_geometry(error,self.mesh,self.tree,fallback)
@@ -240,23 +254,27 @@ class LivePreview:
         self.revision+=1
         self.signature=signature;self.loops=[[Vector(p) for p in loop] for loop in loops if len(loop)>=3]
         self.surface=[];self.red=[];self.edges=[];self.error='';self.reason='';self.checked=False
+        self.patches=[]
         self.changed=perf_counter();self.pending=bool(self.loops)
+        self.progress=(0,'Подготовка')
         self.message='Эскиз стыка · идёт проверка' if self.loops else 'Поставьте три точки для предпросмотра стыка'
         self.draft_cache={key:value for key,value in self.draft_cache.items() if key in signature}
         for loop in self.loops:
-            key=tuple(tuple(p) for p in loop)
             try:
                 geo.validate_simple_loop(loop,self.scale*1e-7)
+            except geo.GeometryError as error:
+                self.failure(error,loop);break
+            key=tuple(tuple(p) for p in loop)
+            try:
                 patch=self.draft_cache.get(key)
                 if patch is None:
-                    try:patch=draft_patch(loop)
-                    except (ValueError,RuntimeError):
-                        if self.kind=='GROOVE':continue  # A wrapping pocket needs no spanning cap.
-                        raise
+                    patch=draft_patch(loop)
                     self.draft_cache[key]=patch
                 self.surface.extend(contained_draft(patch,self.tree,self.scale*1e-7))
-            except (ValueError,RuntimeError) as error:
-                self.failure(error,loop);break
+            except (ValueError,RuntimeError):
+                # A flat draft can fold over a valid 3D outline. Let the exact
+                # surface check decide whether the contour needs correction.
+                continue
         return True
 
     def validate(self,force=False,immediate=False):
@@ -271,6 +289,8 @@ class LivePreview:
             return True
         start=perf_counter();bm=None
         try:
+            from . import progress
+            progress.report(7,'Подготовка сетки')
             if self.kind=='GROOVE':
                 from .pockets import region_group
                 surface=[]
@@ -281,12 +301,23 @@ class LivePreview:
                     bm.free();bm=None
                 self.surface=surface
             else:
-                bm,routes,groups=geo.surface_graph(self.mesh,self.loops,require_split=True,
-                                              smoothing=[self.smoothing]*len(self.loops),modes=[self.mode]*len(self.loops))
+                progress.report(9,'Подготовка топологии')
+                if self.mode=='LINE' and self.prepared_skin is None:
+                    from .linecuts import EmbeddedSkin
+                    self.prepared_skin=EmbeddedSkin.from_mesh(self.mesh,self.scale)
+                with progress.span(12,40):
+                    bm,routes,groups=geo.surface_graph(self.mesh,self.loops,require_split=True,
+                                              smoothing=[self.smoothing]*len(self.loops),modes=[self.mode]*len(self.loops),
+                                              prepared_skin=self.prepared_skin if self.mode=='LINE' else None)
+                geo.seam_owners(bm,routes,groups)
+                progress.report(42,'Граница построена')
                 from .caps import for_graph
-                surface=[]
-                for route in routes:
-                    surface.extend(patch_triangles(for_graph(self.mesh,bm,route,groups)))
+                surface=[];self.patches=[]
+                for index,route in enumerate(routes):
+                    with progress.span(42+53*index/len(routes),42+53*(index+1)/len(routes)):
+                        patch=for_graph(self.mesh,bm,route,groups)
+                    self.patches.append(patch)
+                    surface.extend(patch_triangles(patch))
                 self.surface=surface
             self.red=[];self.edges=[];self.error='';self.reason='';self.checked=True
             self.message='Граница и стык проверены'
@@ -296,6 +327,16 @@ class LivePreview:
             if bm is not None:bm.free()
             self.duration=perf_counter()-start
         return True
+
+    def verified(self,index):
+        """Only the accepted current revision can be reused by Finish."""
+        if self.kind!='SURFACE' or not self.checked or self.pending or self.error:return None
+        patches=getattr(self,'patches',[])
+        if index>=len(patches) or index>=len(self.loops):return None
+        from .caps import SURFACE_ALGORITHM
+        return {'patch':patches[index],'loop':[p.copy() for p in self.loops[index]],
+                'mesh_digest':self.mesh_digest,'mode':self.mode,'smoothing':self.smoothing,
+                'algorithm':SURFACE_ALGORITHM,'scale':self.scale}
 
     def draw(self):draw_geometry(self.surface,self.red,self.edges,self.checked)
 

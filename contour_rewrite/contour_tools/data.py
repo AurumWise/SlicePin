@@ -239,6 +239,8 @@ class CT_Settings(PropertyGroup):
     export_collection: PointerProperty(name='Коллекция',type=bpy.types.Collection)
     export_directory: StringProperty(name="Папка", subtype='DIR_PATH')
     export_format: EnumProperty(name="Формат", items=[('STL', "STL", ""), ('OBJ', "OBJ", "")])
+    export_scale_factor: FloatProperty(name='Масштаб',default=1.,min=.000001,soft_min=.01,soft_max=10.,precision=4,
+        description='Общий множитель размеров всех экспортируемых моделей: 1 — исходный размер, 0.5 — вдвое меньше, 2 — вдвое больше')
 
 
 CLASSES = (CT_Point, CT_Pin, CT_Outline, CT_Plan, CT_Settings)
@@ -257,7 +259,8 @@ def millimeters(scene, value):
 
 
 def export_scale(scene):
-    return 1 / millimeters(scene, 1.)
+    settings=getattr(scene,'contour_settings',None)
+    return (settings.export_scale_factor if settings else 1.) / millimeters(scene, 1.)
 
 
 def register():

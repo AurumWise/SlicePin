@@ -57,8 +57,10 @@ def connected_outline_error(bm,routes,barriers):
 def extent(mesh):
     if not mesh.vertices:
         raise GeometryError("У объекта нет вершин")
-    lo = Vector(tuple(min(v.co[i] for v in mesh.vertices) for i in range(3)))
-    hi = Vector(tuple(max(v.co[i] for v in mesh.vertices) for i in range(3)))
+    import numpy as np
+    coords=np.empty(len(mesh.vertices)*3,dtype=np.float32)
+    mesh.vertices.foreach_get('co',coords);coords=coords.reshape((-1,3))
+    lo=Vector(coords.min(axis=0));hi=Vector(coords.max(axis=0))
     return max((hi-lo).length, 1e-8)
 
 
@@ -327,10 +329,12 @@ def smooth_route(bm,route,tree,iterations):
     bm.normal_update()
 
 
-def surface_graph(mesh,loops,require_split=True,smoothing=None,modes=None):
+def surface_graph(mesh,loops,require_split=True,smoothing=None,modes=None,prepared_skin=None):
+    from . import progress
+    progress.report(5,'Маршрут обводки на сетке')
     if modes and 'LINE' in modes:
         from .linecuts import surface_graph as embedded_graph
-        return embedded_graph(mesh,loops,require_split,smoothing,modes)
+        return embedded_graph(mesh,loops,require_split,smoothing,modes,prepared_skin=prepared_skin)
     return _polygon_graph(mesh,loops,require_split,smoothing)
 
 
@@ -394,27 +398,57 @@ def _polygon_graph(mesh, loops, require_split=True,smoothing=None):
         raise
 
 
+def seam_owners(bm,routes,groups):
+    """Each loop must border the same two parts from start to finish."""
+    for index,route in enumerate(routes):
+        edges=[bm.edges.get((bm.verts[a],bm.verts[b])) for a,b in zip(route,route[1:]+route[:1])]
+        pairs=[]
+        for edge in edges:
+            if edge is None or len(edge.link_faces)!=2:
+                pairs.append(None)
+                continue
+            a,b=(face.index for face in edge.link_faces)
+            ids=frozenset(i for i,group in enumerate(groups) if a in group or b in group)
+            pairs.append(ids if len(ids)==2 else None)
+        if pairs and pairs[0] is not None and all(pair==pairs[0] for pair in pairs):
+            continue
+        broken=[edge for edge,pair in zip(edges,pairs) if pair is None or pair!=pairs[0]]
+        error=GeometryError('На отмеченном участке у обводки нет двух непрерывных сторон',
+                            segments=[[v.co for v in edge.verts] for edge in broken if edge is not None])
+        error.outline_index=index
+        raise error
+
+
 def surface_split(mesh, loops,patch_items=None,prepared_graph=None,patch_factory=None):
+    from . import progress
     scale = extent(mesh)
-    bm, routes, groups = prepared_graph or surface_graph(mesh, loops,smoothing=[i.surface_smoothing for i in patch_items] if patch_items else None,
+    with progress.span(0,35):
+        bm, routes, groups = prepared_graph or surface_graph(mesh, loops,smoothing=[i.surface_smoothing for i in patch_items] if patch_items else None,
                                                         modes=[i.surface_cut_mode for i in patch_items] if patch_items else None)
     created = []
     try:
         from . import caps
+        if patch_factory is None:
+            seam_owners(bm,routes,groups)
         patches=[]
         for i,route in enumerate(routes):
+            start=35+37*i/len(routes)
+            end=35+37*(i+1)/len(routes)
+            progress.report(start,f'Проверка стыка {i+1}/{len(routes)}')
             ring=[bm.verts[idx].co.copy() for idx in route]
             try:
                 patch=caps.read(patch_items[i],ring) if patch_items else None
                 if patch is None and patch_items and patch_items[i].surface and patch_items[i].surface.get('contour_deformed'):
                     patch=caps.retarget(patch_items[i],ring,base=caps.for_graph(mesh,bm,route,groups))
                 if patch is not None:caps.validate(mesh,patch)
-                patches.append(patch or (patch_factory(ring) if patch_factory else caps.for_graph(mesh,bm,route,groups)))
+                with progress.span(start,end):
+                    patches.append(patch or (patch_factory(ring) if patch_factory else caps.for_graph(mesh,bm,route,groups)))
             except GeometryError as error:
                 error.outline_index=i;raise
         source_defects=sum(not e.is_manifold for e in bm.edges)
         repair_winding=bool(source_defects) or any(not e.is_contiguous for e in bm.edges)
-        for group in sorted(groups, key=len, reverse=True):
+        for index,group in enumerate(sorted(groups, key=len, reverse=True)):
+            progress.report(72+26*index/len(groups),f'Замыкание детали {index+1}/{len(groups)}')
             part = bm.copy()
             try:
                 part.verts.ensure_lookup_table()

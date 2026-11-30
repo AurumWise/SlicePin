@@ -45,7 +45,7 @@ class ConnectedOutline(unittest.TestCase):
             for mesh in parts:bpy.data.meshes.remove(mesh)
     def session(self,editing=False,total=1):
         s=NS(projected=False,mode='SURFACE',editing=editing,total=total,completed=[],points=list(self.loops[0]),
-             live=NS(worker=None,pending=False,error='connected',reason='CONNECTED',checked=False),
+             live=NS(worker=None,pending=False,error='connected',reason='CONNECTED',checked=False,mode='LINE'),
              area=NS(tag_redraw=Mock()),settings=NS(outlines=[],status=''),scale=10,missed=False,down=False,
              refresh_live=Mock(),header=Mock(),report=Mock(),command=None)
         s.finish=lambda context:capture.CT_OT_draw.finish(s,context)

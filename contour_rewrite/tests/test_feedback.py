@@ -2,7 +2,7 @@
 import sys,math,json,unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock,patch
 import bpy,bmesh
 from mathutils import Vector
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
@@ -50,7 +50,9 @@ class Feedback(unittest.TestCase):
         with self.assertRaises(geo.GeometryError):caps.prepare(bpy.context,item)
         self.assertTrue(item.surface_error);self.assertIsNotNone(item.helper);self.assertIsNotNone(item.diagnostic)
         self.assertEqual(item.diagnostic.get('contour_problem_segments'),2)
-        self.assertNotIn(item.diagnostic,workflow.results(self.s));self.assertFalse(actions.CT_OT_build.poll(bpy.context))
+        self.assertNotIn(item.diagnostic,workflow.results(self.s));self.assertTrue(actions.CT_OT_build.poll(bpy.context))
+        with self.assertRaises(geo.GeometryError):workflow.build(bpy.context,self.s)
+        self.assertEqual(workflow.results(self.s),[])
         capture.replace_points(item,self.good);caps.prepare(bpy.context,item)
         self.assertEqual(item.surface_error,'');self.assertIsNone(item.diagnostic);self.assertTrue(actions.CT_OT_build.poll(bpy.context))
     def test_06_diagnostic_deleted_with_its_contour(self):
@@ -136,6 +138,28 @@ class Feedback(unittest.TestCase):
         self.assertEqual(item.surface_error,'')  # Merely opening an editor is reversible.
         moved=[p.copy() for p in self.good];moved[0].x+=.2;live.update([moved]);live.validate(force=True)
         self.assertEqual(live.error,'');self.assertTrue(live.checked)
+
+    def test_16_failed_draft_waits_for_exact_surface(self):
+        live=feedback.LivePreview(self.mesh)
+        with patch.object(feedback,'draft_patch',side_effect=geo.GeometryError('Draft projection folded')):
+            live.update([self.good])
+        self.assertTrue(live.pending)
+        self.assertFalse(live.error)
+        self.assertFalse(live.red)
+        live.validate(force=True)
+        self.assertTrue(live.checked)
+
+    def test_17_unsent_revision_does_not_poll_a_finished_worker(self):
+        live=feedback.LivePreview(self.mesh)
+        live.update([self.good])
+        live.worker=Mock()
+        live.worker.poll.side_effect=RuntimeError('Previous worker stopped after idle timeout')
+        with patch.object(feedback,'perf_counter',return_value=live.changed):
+            self.assertFalse(live.poll_async())
+        live.worker.poll.assert_not_called()
+        live.worker.submit.assert_not_called()
+        self.assertTrue(live.pending)
+        self.assertFalse(live.async_failed)
 
 result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Feedback))
 (ROOT/'test_results'/'feedback.json').write_text(json.dumps({'tests':result.testsRun,'failures':len(result.failures),'errors':len(result.errors)}))

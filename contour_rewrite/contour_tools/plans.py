@@ -73,7 +73,7 @@ def source_changed(settings,context):
                 for obj in (item.helper,item.surface,item.pocket_marker,item.diagnostic):
                     if obj:obj.hide_set(False)
                 for pin in item.pins:
-                    if pin.preview:pin.preview.hide_set(not pin.enabled)
+                    if pin.preview:pin.preview.hide_set(item.kind=='GROOVE' or not pin.enabled)
         if target:
             target.hide_set(False)
             settings.status=('План восстановлен: ' if saved else 'Новый план для детали: ')+target.name

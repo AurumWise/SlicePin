@@ -25,9 +25,12 @@ def prepare(context,item):
     from .workflow import outlines_world
     from .actions import helpers_collection,tag_helper
     from .feedback import clear
+    from . import progress
+    progress.report(5,'Подготовка сетки паза')
     source=geo.snapshot(item.source,context.evaluated_depsgraph_get());bm=None
     try:
-        bm,routes,groups=geo.surface_graph(source,[outlines_world(item)],modes=[effective_cut_mode(item)])
+        with progress.span(10,51):
+            bm,routes,groups=geo.surface_graph(source,[outlines_world(item)],modes=[effective_cut_mode(item)])
         matrix=world_matrix(item.source);inverse=matrix.inverted()
         seed=matrix@Vector(item.pocket_seed) if item.pocket_seed_set else None
         group,boundary=pockets.region_group(bm,routes,groups,seed)
@@ -37,7 +40,9 @@ def prepare(context,item):
         wrapped=average.length<.5 or min(n.dot(average) for n in normals)<.2
         # The actual cavity is wider than the insert by the selected clearance.
         expanded=points if wrapped else pockets.expand_boundary(points,normals,displacements,tree,millimeters(context.scene,item.clearance_mm))
+        progress.report(62,'Измерение толщины стенки')
         limits=pockets.wall_limits(tree,expanded,normals,epsilon)
+        progress.report(86,'Формирование дна паза')
         mesh=bpy.data.meshes.new(item.name+' · дно паза')
         mesh.from_pydata([inverse@p for p in expanded],[],faces)
         attribute(mesh,'pocket_rest','FLOAT_VECTOR',[inverse@p for p in expanded])

@@ -92,8 +92,10 @@ class Followups(unittest.TestCase):
         self.assertEqual(capture.CT_OT_draw.finish(session,bpy.context),{'FINISHED'})
         self.assertEqual(len(self.s.outlines),1);item=self.s.outlines[0]
         self.assertIsNotNone(item.helper);self.assertTrue(item.surface_error)
-        self.assertFalse(actions.CT_OT_build.poll(bpy.context))
-        with self.assertRaisesRegex(geo.GeometryError,'требующие правки'):workflow.build(bpy.context,self.s)
+        self.assertTrue(actions.CT_OT_build.poll(bpy.context))
+        with self.assertRaises(geo.GeometryError):workflow.build(bpy.context,self.s)
+        self.assertTrue(item.surface_error)
+        self.assertEqual(workflow.results(self.s),[])
         valid=[Vector((x,y,z)) for x,y in [(-4,-4),(4,-4),(4,4),(-4,4)]]
         capture.replace_points(item,valid);caps.prepare(bpy.context,item)
         self.assertEqual(item.surface_error,'');self.assertTrue(actions.CT_OT_build.poll(bpy.context))

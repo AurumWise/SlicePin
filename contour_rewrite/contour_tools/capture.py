@@ -248,9 +248,32 @@ class CT_OT_draw(Operator):
 
     def cancel(self,_context):self.cleanup()
 
+    def switch_kind(self, kind):
+        if self.projected or not self.live or kind == self.mode:
+            return
+        self.mode = kind
+        self.live.kind = kind
+        self.live.seed = (self.source.matrix_world @ Vector(self.edit_item.pocket_seed)
+                          if kind == 'GROOVE' and self.editing and self.edit_item.pocket_seed_set else None)
+        self.live.signature = None
+        self.refresh_live()
+        self.live.validate(immediate=True)
+        self.header()
+
     def finish(self,context):
-        from .actions import add_outline,delete_outline
+        from .actions import add_outline,change_outline_kind,delete_outline
         from .previews import create_projected
+        from . import progress
+        from .feedback import prepare_item
+        def apply_preview(item, proof):
+            title='Формирование стыка' if item.kind=='SURFACE' else 'Подготовка паза'
+            try:
+                with progress.display(context,title):
+                    prepare_item(context,item,verified=proof)
+                    if item.surface_error:
+                        raise geo.GeometryError(item.surface_error)
+            except (ValueError,RuntimeError) as error:
+                self.report({'WARNING'},str(error))
         start=len(self.settings.outlines)
         if not self.projected and len(self.points)<3:
             self.report({'WARNING'},'Нужно минимум три точки; продолжите редактирование')
@@ -264,16 +287,17 @@ class CT_OT_draw(Operator):
                 self.finish_requested=False;self.report({'WARNING'},'Исправьте красный участок. Контур остаётся в редакторе.')
                 self.area.tag_redraw();return {'RUNNING_MODAL'}
         try:
+            verified=[live.verified(i) for i in range(len(live.loops))] if live and hasattr(live,'verified') else []
             if self.editing and self.total==1:
                 replace_points(self.edit_item,self.points)
+                if live and self.edit_item.kind != self.mode:
+                    change_outline_kind(context,self.edit_item,self.mode)
                 self.edit_item.helper.hide_set(False)
                 for pin in self.edit_item.pins:
-                    if pin.preview:pin.preview.hide_set(not pin.enabled)
+                    if pin.preview:pin.preview.hide_set(self.edit_item.kind=='GROOVE' or not pin.enabled)
                 self.settings.status=self.edit_item.name+': контур изменён'
                 if self.edit_item.kind in {'SURFACE','GROOVE'}:
-                    from .feedback import prepare_item
-                    try:prepare_item(context,self.edit_item)
-                    except (ValueError,RuntimeError) as error:self.report({'WARNING'},str(error))
+                    apply_preview(self.edit_item,verified[0] if verified else None)
             elif self.projected:
                 create_projected(context,self.settings,self.points,self.direction,self.right,self.up,self.camera,self.perspective)
             else:
@@ -287,25 +311,26 @@ class CT_OT_draw(Operator):
                     self.header();return {'RUNNING_MODAL'}
                 batch=uuid.uuid4().hex
                 loops=self.completed
+                if live and hasattr(self,'mode'):
+                    self.settings.mode=self.mode
+                    self.settings.surface_cut_mode=live.mode
                 if self.editing:
                     replace_points(self.edit_item,loops[0])
+                    if live and self.edit_item.kind != self.mode:
+                        change_outline_kind(context,self.edit_item,self.mode)
                     self.edit_item.helper.hide_set(False)
                     self.edit_item.batch_uid=batch
-                    from .feedback import prepare_item
-                    try:prepare_item(context,self.edit_item)
-                    except (ValueError,RuntimeError) as error:self.report({'WARNING'},str(error))
+                    apply_preview(self.edit_item,verified[0] if verified else None)
                     for pin in self.edit_item.pins:
-                        if pin.preview:pin.preview.hide_set(not pin.enabled)
+                        if pin.preview:pin.preview.hide_set(self.edit_item.kind=='GROOVE' or not pin.enabled)
                     loops=loops[1:]
-                for loop in loops:
+                for index,loop in enumerate(loops,start=1 if self.editing else 0):
                     # Surface contacts preserve the clicked polygon on the skin;
                     # they are not converted into camera-facing Bezier sheets.
                     item=add_outline(context,self.settings,loop,method='FREEHAND')
                     item.batch_uid=batch
                     if item.kind in {'SURFACE','GROOVE'}:
-                        from .feedback import prepare_item
-                        try:prepare_item(context,item)
-                        except (ValueError,RuntimeError) as error:self.report({'WARNING'},str(error))
+                        apply_preview(item,verified[index] if index<len(verified) else None)
                 invalid=sum(bool(i.surface_error) for i in self.settings.outlines[start:])
                 self.settings.status=(f'Контуры сохранены. Требуют правки: {invalid}' if invalid else
                                       f'Готово замкнутых контуров: {self.total}. Постройте результат')
@@ -320,6 +345,9 @@ class CT_OT_draw(Operator):
         if command=='CANCEL' or (event.type in {'ESC','RIGHTMOUSE','TAB'} and event.value=='PRESS'):
             self.cleanup();return {'CANCELLED'}
         if command=='FINISH':return self.finish(context)
+        if command in {'SET_SURFACE','SET_GROOVE'}:
+            self.switch_kind(command[4:])
+            return {'RUNNING_MODAL'}
         if command=='ADD_CONTACT':
             if (remaining_connection(self) and not self.live.pending and len(self.points)>=3):
                 self.total=max(self.total,len(self.completed)+2)
